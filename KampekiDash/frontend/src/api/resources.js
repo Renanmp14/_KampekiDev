@@ -1,9 +1,12 @@
-import { api, setToken, setPerfil } from './client.js';
+import { api, setToken, setPerfil, setModulos } from './client.js';
 
 export async function login(email, password) {
   const data = await api.post('/auth/login', { email, password });
   setToken(data.token);
   setPerfil(data.perfil); // 'admin' | 'leitura' — a interface esconde o que não pode
+  // v1.9: os módulos liberados montam o menu e liberam as rotas. Resposta sem o
+  // campo (backend 1.8.3) deixa os módulos indefinidos = todos.
+  setModulos(data.modulos);
   return data;
 }
 
@@ -69,7 +72,51 @@ export const custosApi = {
   // Lote com subcategorias variadas: { classificacoes: [{ ITEM_UUID, SUB_CATEGORIA }] }
   classificarLoteVariado: (body) => api.post('/custos/classificar-lote-variado', body),
 };
+// Categorias cadastráveis (v1.9). A categoria carrega um COMPORTAMENTO
+// ('folha' | 'custo') — que é o que liga a exigência de TAG e a entrada no
+// módulo Folha — e um GRUPO, onde ela soma nos dashboards.
+export const categoriasApi = {
+  listar: ({ incluirInativas = false } = {}) => api.get(
+    incluirInativas ? '/categorias?incluirInativas=1' : '/categorias',
+  ),
+  opcoes: () => api.get('/categorias/opcoes'),
+  gestao: () => api.get('/categorias/gestao'),
+  // Prévia antes de salvar: quantos custos/itens uma troca de comportamento
+  // reinterpreta, e quanto valor entra ou sai do módulo Folha.
+  impacto: (body) => api.post('/categorias/impacto', body),
+  criar: (body) => api.post('/categorias', body),
+  // { CATEGORIA, NOVO_NOME?, NOVO_COMPORTAMENTO?, NOVO_GRUPO?, confirmado? }
+  editar: (body) => api.post('/categorias/editar', body),
+  definirAtivo: (CATEGORIA, ATIVO) => api.post('/categorias/ativo', { CATEGORIA, ATIVO }),
+  remover: (CATEGORIA) => api.post('/categorias/remover', { CATEGORIA }),
+};
+
 export const folhaApi = crud('/folha');
+
+// Conferência de notas (v1.9 Fase 2). O agrupamento em notas é feito no
+// BACKEND — ele precisa calcular o total e a contagem de linhas na hora de
+// gravar o visto, senão a detecção de "alterada após a validação" mentiria.
+// Ver o cabeçalho de backend/src/services/notas.js.
+export const notasApi = {
+  listar: (opcoes) => api.get('/notas', opcoes),
+  validar: (chaves) => api.post('/notas/validar', { chaves }),
+  invalidar: (chaves) => api.post('/notas/invalidar', { chaves }),
+};
+
+// Usuários e permissões (v1.9 Fase 3). Só alcançável por quem tem o módulo
+// `sistema.usuarios` — o backend barra o recurso inteiro para os demais.
+export const usuariosApi = {
+  listar: () => api.get('/usuarios'),
+  // Catálogo de módulos para a árvore de marcar/desmarcar. Vem do backend de
+  // propósito: é a MESMA fonte que o middleware usa para decidir.
+  modulos: () => api.get('/usuarios/modulos'),
+  perfis: () => api.get('/usuarios/perfis'),
+  criar: (body) => api.post('/usuarios', body),
+  atualizar: (uuid, body) => api.put(`/usuarios/${uuid}`, body),
+  remover: (uuid) => api.del(`/usuarios/${uuid}`),
+  // { uuids: [] } (vazio = todos). Devolve a linha USUARIOS_JSON=... com o HASH.
+  exportar: (uuids = []) => api.post('/usuarios/exportar', { uuids }),
+};
 
 // Custos recorrentes: templates, exceções pontuais e o "colocar em dia".
 // Não existe gatilho automático — nada é lançado sem alguém clicar em processar.

@@ -5,6 +5,7 @@ import { newUuid } from '../utils/uuid.js';
 import { derivarCamposMesAno } from '../utils/date.js';
 import { exigeTag } from '../utils/switch-categoria.js';
 import { tagExiste } from './tag.js';
+import { sincronizar as sincronizarCategorias } from './categoria.js';
 
 const TAB = 'FOLHA';
 
@@ -41,6 +42,22 @@ function custoParaFolha(c) {
 }
 
 export async function listar() {
+  // Relê o catálogo de categorias ANTES de filtrar.
+  //
+  // O filtro abaixo é `exigeTag`, que consulta o catálogo em memória — e cada
+  // processo tem o seu (a VM e o backend embutido de cada desktop). Sem este
+  // sincronismo, um custo numa categoria de folha criada em OUTRO processo seria
+  // silenciosamente DESCARTADO daqui: o Dash Folha, a página Folha e a Análise
+  // por Período mostrariam totais menores que a realidade, sem erro nenhum na
+  // tela. É a pior forma de estar errado — some dinheiro do relatório e ninguém
+  // percebe.
+  //
+  // Mesma conduta que `subcategoria.sincronizar()` já tinha (08/08); aqui faltou
+  // quando as categorias viraram cadastro na 1.9. O custo é no máximo 1 leitura
+  // por janela de 10s (ver a janela de leitura em sheets.js), e falha de leitura
+  // preserva o catálogo atual.
+  await sincronizarCategorias();
+
   const [folhaRows, custosRows] = await Promise.all([
     getObjects(TAB),
     getObjects('CUSTOS'),

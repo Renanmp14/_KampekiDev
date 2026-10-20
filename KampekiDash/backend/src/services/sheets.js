@@ -10,6 +10,35 @@ export const TABS = {
   TAG: ['UUID', 'TAG'],
   ITENS: ['UUID', 'DESCRICAO_ITEM', 'SUB_CATEGORIA', 'CATEGORIA', 'TAG'],
   SUBCATEGORIA: ['UUID', 'SUB_CATEGORIA', 'CATEGORIA'],
+  // Categorias cadastráveis (v1.9). COMPORTAMENTO decide se a categoria exige
+  // TAG e entra no módulo Folha ('folha' | 'custo'); GRUPO é onde ela soma nos
+  // dashboards de Custos; ATIVO tira do select sem apagar o histórico.
+  // Semeada uma única vez a partir do mapa do código — ver services/categoria.js.
+  CATEGORIA: ['UUID', 'CATEGORIA', 'COMPORTAMENTO', 'GRUPO', 'ATIVO'],
+  // Usuários e permissões (v1.9 Fase 3). HASH_SENHA guarda bcrypt — a senha em
+  // claro NUNCA é gravada, porque a planilha é aberta no dia a dia e qualquer
+  // pessoa com acesso a ela leria as senhas de todos. MODULOS é lista separada
+  // por vírgula ("dash.custos,dash.folha"); VAZIO significa "não declarado" e
+  // vale TODOS os módulos, que é o comportamento compatível com o .env antigo.
+  USUARIOS: [
+    'UUID', 'EMAIL', 'NOME', 'HASH_SENHA', 'PERFIL', 'MODULOS', 'ATIVO', 'CRIADO_EM',
+  ],
+  // Conferência de notas (v1.9 Fase 2). UMA LINHA POR NOTA VALIDADA — não por
+  // lançamento: marcar numa coluna de CUSTOS custaria N células por nota e
+  // alargaria a aba mais pesada do sistema, além de escrever na mesma faixa dos
+  // dados fiscais.
+  //
+  // TOTAL_NA_VALIDACAO e LINHAS_NA_VALIDACAO são o que permite dizer "alterada
+  // após a validação": uma nota conferida hoje pode ser editada amanhã (valor
+  // corrigido, item excluído, linha nova no mesmo número). Guardando o total e a
+  // contagem DO MOMENTO do visto, a tela compara com o estado atual e sinaliza a
+  // divergência em vez de exibir um ✓ que já não corresponde. Sem esses dois
+  // campos o controle envelhece em silêncio — e um controle que mente é pior que
+  // nenhum.
+  NOTAS_VALIDACAO: [
+    'UUID', 'CHAVE_NOTA', 'FORNECEDOR', 'NUM_NOTA', 'DATA_NOTA',
+    'VALIDADO_POR', 'VALIDADO_EM', 'TOTAL_NA_VALIDACAO', 'LINHAS_NA_VALIDACAO',
+  ],
   CUSTOS: [
     'UUID', 'DATA_NOTA', 'NUM_NOTA', 'MES_ANO', 'MES_NUM', 'ANO',
     'DIA_MES_ANO', 'FORNECEDOR', 'ITEM', 'SUB_CATEGORIA', 'CATEGORIA',

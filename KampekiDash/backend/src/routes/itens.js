@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as service from '../services/itens.js';
 import * as subcategoria from '../services/subcategoria.js';
+import * as categoria from '../services/categoria.js';
 
 const router = Router();
 
@@ -10,9 +11,18 @@ router.get('/subcategorias', async (req, res, next) => {
   try { res.json(await subcategoria.listar()); } catch (e) { next(e); }
 });
 
-// Categorias disponíveis para associar a uma subcategoria nova.
-router.get('/categorias', (req, res) => {
-  res.json(subcategoria.categorias());
+// Categorias disponíveis para associar a uma subcategoria nova e para os selects
+// de Categoria (Custos, Itens, edição em massa).
+//
+// Assíncrona desde a v1.9, pelo mesmo motivo de `/subcategorias`: o catálogo
+// vive em memória (para `exigeTag` ser síncrono) e cada processo tem o seu — a
+// VM e o backend embutido de cada desktop. Sem reler a aba, uma categoria criada
+// em OUTRA máquina só apareceria aqui no próximo reinício.
+router.get('/categorias', async (req, res, next) => {
+  try {
+    await categoria.sincronizar();
+    res.json(subcategoria.categorias());
+  } catch (e) { next(e); }
 });
 
 // Subcategorias para a tela de gestão (com flag fixa/personalizada e uso).

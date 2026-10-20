@@ -14,10 +14,15 @@ import CellUsageBar from '../components/CellUsageBar.jsx';
 import { podeEscrever } from '../api/client.js';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { parseCustos } from '../utils/importParse.js';
-import { brl, toNum, categoriaBadgeClass } from '../utils/format.js';
+import { brl, toNum } from '../utils/format.js';
+// v1.9: a lista de categorias de folha era fixa AQUI — agora vem do catálogo
+// (aba CATEGORIA), para uma categoria nova marcada como folha já exigir a Tag
+// nesta tela sem alterar o programa.
+import {
+  isFolha, carregarCategorias, classeBadge as categoriaBadgeClass,
+} from '../utils/categorias.js';
 
-const CATEGORIAS_FOLHA = ['FOLHA CANOAS', 'FOLHA POA', 'FOLHA TELE'];
-const isFolha = (cat) => CATEGORIAS_FOLHA.includes(String(cat || '').toUpperCase());
+
 
 // Opção especial do filtro de Tag: filtra os custos SEM nenhuma tag.
 const SEM_TAG = '(sem tag)';
@@ -191,7 +196,10 @@ export default function Custos() {
   const [fSubcats, setFSubcats] = useState([]); // multi-seleção de subcategorias
   const [fFornecedor, setFFornecedor] = useState('');
   const [fTag, setFTag] = useState('');
-  const [fNota, setFNota] = useState('');
+  // `nota` vem do "ver em Custos" da tela de Validação de notas (v1.9 Fase 2),
+  // no mesmo padrão de `mes`/`dia`/`item` usado pelo calendário de Recorrentes:
+  // o link cai já filtrado na nota, em vez de despejar a base inteira.
+  const [fNota, setFNota] = useState(() => params.get('nota') || '');
   const [fItem, setFItem] = useState(() => params.get('item') || '');
 
   // Seleção / edição em massa.
@@ -212,10 +220,15 @@ export default function Custos() {
     setErroCarregar('');
     const o = fresh ? { fresh: true } : undefined;
     try {
+      // `carregarCategorias` entra aqui, e não num efeito próprio, porque
+      // `isFolha` é síncrono (módulo, não estado): o catálogo tem de estar em
+      // memória ANTES do setState que renderiza o formulário, senão o primeiro
+      // render decide sobre o campo Tag com a semente do código.
       const [c, f, i, t, subs, cats, pend] = await Promise.all([
         custosApi.listar(o), fornecedorApi.listar(o), itensApi.listar(o), tagApi.listar(o),
         itensApi.subcategorias(), itensApi.categorias(),
         custosApi.itensAClassificar(o).catch(() => []),
+        carregarCategorias({ forcar: fresh }),
       ]);
       setCustos(c);
       setFornecedores(f);

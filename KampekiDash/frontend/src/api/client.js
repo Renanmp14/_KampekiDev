@@ -3,6 +3,7 @@
 const TOKEN_KEY = 'kampeki_token';
 const LOGIN_KEY = 'kampeki_login';
 const PERFIL_KEY = 'kampeki_perfil';
+const MODULOS_KEY = 'kampeki_modulos';
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
@@ -14,9 +15,10 @@ export function setToken(token) {
 
 export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
-  // O perfil acompanha a sessão: sai o token, sai o perfil (vale tanto para o
-  // logout quanto para a expiração automática tratada no request()).
+  // O perfil e os módulos acompanham a sessão: sai o token, saem os dois (vale
+  // tanto para o logout quanto para a expiração automática tratada no request()).
   localStorage.removeItem(PERFIL_KEY);
+  localStorage.removeItem(MODULOS_KEY);
 }
 
 export function isAuthenticated() {
@@ -44,6 +46,37 @@ export function podeEscrever() {
 
 export function clearPerfil() {
   localStorage.removeItem(PERFIL_KEY);
+}
+
+// --- Módulos da sessão (v1.9 Fase 3) ---
+// Guardados no login para o MENU e as ROTAS esconderem o que o usuário não tem.
+// É CONVENIÊNCIA E CLAREZA, não segurança: quem barra de verdade é o backend
+// (middleware exigePermissao, por recurso).
+//
+// AUSENTE = não declarado = TODOS os módulos. É a mesma regra do backend e o que
+// mantém a sessão de quem fez login na 1.8.3 funcionando igual — sem isso, a
+// pessoa logada no momento do deploy veria um menu vazio.
+export function setModulos(modulos) {
+  try {
+    if (Array.isArray(modulos)) localStorage.setItem(MODULOS_KEY, JSON.stringify(modulos));
+    else localStorage.removeItem(MODULOS_KEY);
+  } catch { /* localStorage indisponível: ignora */ }
+}
+
+export function getModulos() {
+  try {
+    const raw = localStorage.getItem(MODULOS_KEY);
+    if (!raw) return null; // null = não declarado = todos
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : null;
+  } catch { return null; }
+}
+
+/** Tem o módulo? Sessão sem módulos declarados tem todos. */
+export function temModulo(id) {
+  const m = getModulos();
+  if (m === null) return true;
+  return m.includes(id);
 }
 
 // --- Credenciais salvas ("manter-me conectado") ---
@@ -111,7 +144,16 @@ async function request(method, path, body, { fresh = false } = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Erro ${res.status}`);
+    // O corpo do erro carrega mais que a mensagem: `code` identifica o caso e
+    // alguns endpoints devolvem dados para a tela decidir o que fazer (o 409 de
+    // chave de NF-e duplicada, e o da v1.9 que recusa trocar o comportamento de
+    // uma categoria em uso e devolve o `impacto` para a confirmação mostrar
+    // números). Antes só a mensagem sobrevivia, e esse payload se perdia aqui.
+    const erro = new Error(data.error || `Erro ${res.status}`);
+    erro.status = res.status;
+    if (data.code) erro.code = data.code;
+    if (data.impacto) erro.impacto = data.impacto;
+    throw erro;
   }
   return data;
 }

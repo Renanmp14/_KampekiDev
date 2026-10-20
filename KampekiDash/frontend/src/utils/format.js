@@ -50,13 +50,14 @@ export function mesAnoKey(mesAno) {
   return `${m[2]}-${m[1]}`;
 }
 
-export function categoriaBadgeClass(categoria) {
-  const c = String(categoria || '').toUpperCase();
-  if (c === 'CMV') return 'badge badge-cmv';
-  if (c.startsWith('FOLHA')) return 'badge badge-folha';
-  if (c === 'DESPESA ADMINISTRATIVA') return 'badge badge-desp';
-  return 'badge badge-default';
-}
+// Classe do badge de categoria.
+//
+// v1.9: a implementação vive em utils/categorias.js e deriva do COMPORTAMENTO e
+// do GRUPO cadastrados. Antes era casada pelo NOME (`c.startsWith('FOLHA')`), o
+// que funcionava só enquanto as categorias de folha eram as três do código —
+// uma categoria de folha com outro nome ficava sem o badge verde. Reexportado
+// com o nome antigo para os pontos de uso não mudarem.
+export { classeBadge as categoriaBadgeClass } from './categorias.js';
 
 export const MESES = [
   { num: 1, nome: 'Janeiro' }, { num: 2, nome: 'Fevereiro' }, { num: 3, nome: 'Março' },

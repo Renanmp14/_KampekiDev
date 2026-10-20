@@ -6,6 +6,7 @@ import { custosApi, folhaApi } from '../../api/resources.js';
 import PeriodFilter from '../../components/PeriodFilter.jsx';
 import FornecedorFiltro from '../../components/FornecedorFiltro.jsx';
 import DrillPeriodoModal from '../../components/DrillPeriodoModal.jsx';
+import { carregarCategorias } from '../../utils/categorias.js';
 import { exportarRelatorioPeriodo } from '../../utils/exportPdf.js';
 import { brl, pct, brlCompact } from '../../utils/format.js';
 import {
@@ -646,7 +647,10 @@ export default function DashPeriodo() {
   useEffect(() => {
     (async () => {
       try {
-        const [c, f] = await Promise.all([custosApi.listar(), folhaApi.listar()]);
+        // Catálogo junto: `grupoDe` é usado na comparação por grupo e no drill.
+        const [c, f] = await Promise.all([
+          custosApi.listar(), folhaApi.listar(), carregarCategorias(),
+        ]);
         setCustos(c);
         setFolha(f);
       } finally {

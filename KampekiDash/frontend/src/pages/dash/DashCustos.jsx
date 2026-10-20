@@ -16,25 +16,20 @@ import {
 import {
   opcoesFornecedor, filtrarPorFornecedor, rotuloFornecedor, fornecedorDe,
 } from '../../utils/fornecedorFiltro.js';
+import { grupoDe, CORES_GRUPO, carregarCategorias } from '../../utils/categorias.js';
 
 // Paleta de gráficos derivada do brand Kampeki.
 const COLORS = ['#ff8b7c', '#4f868f', '#bfcb7f', '#d7c4b6', '#e6e6e6', '#9c6b6b', '#7fb8a4'];
 
-// Agrupamento macro das categorias em 3 grupos de gestão (+ "Outros" para o que
+// Agrupamento macro das categorias em grupos de gestão (+ "Outros" para o que
 // sobrar, ex.: dados antigos de categorias descontinuadas). Usado no gráfico de
 // composição por grupo, abaixo do comparativo mês a mês.
-const GRUPOS = [
-  { key: 'CMV', cats: ['CMV'], color: '#ff8b7c' },
-  { key: 'Despesas', cats: ['DESPESA ADMINISTRATIVA', 'DISTRIBUIÇÃO DE LUCRO'], color: '#4f868f' },
-  { key: 'Folha', cats: ['FOLHA CANOAS', 'FOLHA POA', 'FOLHA TELE'], color: '#bfcb7f' },
-];
-const OUTROS_COLOR = '#d7c4b6';
-const normCat = (c) => String(c || '').trim().toUpperCase();
-function grupoDe(categoria) {
-  const c = normCat(categoria);
-  for (const g of GRUPOS) if (g.cats.includes(c)) return g.key;
-  return 'Outros';
-}
+//
+// v1.9: este arquivo mantinha a SEGUNDA cópia da lista de grupos (a outra estava
+// em utils/agg.js) — então uma categoria nova caía em "Outros" aqui mesmo que o
+// resto do app a conhecesse. Agora o grupo é atributo da categoria, lido do
+// catálogo, e as cores moram num lugar só.
+const OUTROS_COLOR = CORES_GRUPO.Outros;
 
 export default function DashCustos() {
   const [custos, setCustos] = useState([]);
@@ -60,7 +55,12 @@ export default function DashCustos() {
   useEffect(() => {
     (async () => {
       try {
-        const [c, cfg] = await Promise.all([custosApi.listar(), getConfig().catch(() => ({}))]);
+        // Catálogo junto: `grupoDe` alimenta a composição por grupo e é
+        // síncrono — sem isto o gráfico renderizaria uma vez com os grupos da
+        // semente, jogando categoria nova em "Outros".
+        const [c, cfg] = await Promise.all([
+          custosApi.listar(), getConfig().catch(() => ({})), carregarCategorias(),
+        ]);
         setCustos(c);
         if (cfg.growthAlertThreshold) setThreshold(cfg.growthAlertThreshold);
       } finally {
@@ -528,13 +528,13 @@ export default function DashCustos() {
                   cursor={{ fill: 'rgba(255,255,255,0.08)' }}
                 />
                 <Legend />
-                <Bar dataKey="CMV" stackId="g" fill="#ff8b7c" onClick={cliqueNaBarraDoMes}>
+                <Bar dataKey="CMV" stackId="g" fill={CORES_GRUPO.CMV} onClick={cliqueNaBarraDoMes}>
                   {porGrupoMes.map((m) => <Cell key={m.key} fillOpacity={!selMes || selMes === m.key ? 1 : 0.3} />)}
                 </Bar>
-                <Bar dataKey="Despesas" stackId="g" fill="#4f868f" onClick={cliqueNaBarraDoMes}>
+                <Bar dataKey="Despesas" stackId="g" fill={CORES_GRUPO.Despesas} onClick={cliqueNaBarraDoMes}>
                   {porGrupoMes.map((m) => <Cell key={m.key} fillOpacity={!selMes || selMes === m.key ? 1 : 0.3} />)}
                 </Bar>
-                <Bar dataKey="Folha" stackId="g" fill="#bfcb7f" radius={temOutrosChart ? undefined : [4, 4, 0, 0]} onClick={cliqueNaBarraDoMes}>
+                <Bar dataKey="Folha" stackId="g" fill={CORES_GRUPO.Folha} radius={temOutrosChart ? undefined : [4, 4, 0, 0]} onClick={cliqueNaBarraDoMes}>
                   {porGrupoMes.map((m) => <Cell key={m.key} fillOpacity={!selMes || selMes === m.key ? 1 : 0.3} />)}
                 </Bar>
                 {temOutrosChart && (
@@ -549,15 +549,15 @@ export default function DashCustos() {
           <div className="grupo-resumo">
             <div className="grupo-resumo-head">{selMes ? `No mês ${keyToLabel(selMes)}` : 'No período'}</div>
             <div className="grupo-resumo-row">
-              <span><i className="grupo-dot" style={{ background: '#ff8b7c' }} />CMV</span>
+              <span><i className="grupo-dot" style={{ background: CORES_GRUPO.CMV }} />CMV</span>
               <span>{brl(resumoGrupos.CMV)}</span>
             </div>
             <div className="grupo-resumo-row">
-              <span><i className="grupo-dot" style={{ background: '#4f868f' }} />Despesas</span>
+              <span><i className="grupo-dot" style={{ background: CORES_GRUPO.Despesas }} />Despesas</span>
               <span>{brl(resumoGrupos.Despesas)}</span>
             </div>
             <div className="grupo-resumo-row">
-              <span><i className="grupo-dot" style={{ background: '#bfcb7f' }} />Folha</span>
+              <span><i className="grupo-dot" style={{ background: CORES_GRUPO.Folha }} />Folha</span>
               <span>{brl(resumoGrupos.Folha)}</span>
             </div>
             {temOutros && (

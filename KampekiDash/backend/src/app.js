@@ -5,9 +5,10 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 
-import { authRequired, escritaRequerAdmin } from './middleware/auth.js';
+import { authRequired, exigePermissao } from './middleware/auth.js';
 import { initSheets, getCellUsage, limparJanela } from './services/sheets.js';
 import { carregar as carregarSubcategorias } from './services/subcategoria.js';
+import { carregar as carregarCategorias } from './services/categoria.js';
 
 import authRoutes from './routes/auth.js';
 import fornecedorRoutes from './routes/fornecedor.js';
@@ -17,6 +18,9 @@ import custosRoutes from './routes/custos.js';
 import folhaRoutes from './routes/folha.js';
 import caixaRoutes from './routes/caixa.js';
 import recorrentesRoutes from './routes/recorrentes.js';
+import categoriaRoutes from './routes/categoria.js';
+import usuariosRoutes from './routes/usuarios.js';
+import notasRoutes from './routes/notas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -55,7 +59,48 @@ if (process.env.TRUST_PROXY) {
   app.set('trust proxy', Number.isFinite(saltos) && saltos > 0 ? saltos : 1);
 }
 
-app.use(cors());
+// --- CORS: negado por padrão (fecha a pendência aberta desde a 1.5.2) -------
+// Até a 1.8.3 isto era `app.use(cors())` — wildcard, qualquer origem. Com o app
+// na internet, significava que uma página qualquer podia disparar requisições
+// autenticadas para a API usando o navegador de quem estivesse logado.
+//
+// A troca é segura porque NENHUM dos três caminhos do app é cross-origin:
+//   • desktop  — o Electron carrega http://127.0.0.1:<porta> do próprio Express,
+//                que serve o frontend e o /api na MESMA origem;
+//   • web      — o Caddy serve o frontend e faz proxy do /api na mesma origem;
+//   • dev      — o Vite (5173) faz proxy de /api para o 3001 no SERVIDOR, então
+//                o navegador também só vê a sua própria origem.
+// O frontend sempre chama `/api` em URL RELATIVA (api/client.js), o que torna
+// isso verdade por construção. Requisição same-origin não precisa de cabeçalho
+// CORS nenhum, logo não há o que liberar no uso normal.
+//
+// CORS_ORIGINS existe como válvula de escape para um consumidor externo futuro:
+// lista de origens separadas por vírgula ('*' volta ao comportamento antigo, o
+// que só deveria acontecer em depuração). Vazio/ausente = nenhuma origem
+// externa, que é o padrão desejado em produção.
+const corsOrigins = String(process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+if (corsOrigins.includes('*')) {
+  console.warn('[cors] CORS_ORIGINS=* — qualquer origem liberada. Não use em produção.');
+  app.use(cors());
+} else if (corsOrigins.length) {
+  console.log(`[cors] origens liberadas: ${corsOrigins.join(', ')}`);
+  app.use(cors({
+    origin(origin, cb) {
+      // Sem Origin = same-origin, curl, ou o próprio Electron: segue o fluxo.
+      if (!origin || corsOrigins.includes(origin)) return cb(null, true);
+      return cb(null, false); // nega os cabeçalhos; o navegador barra a leitura
+    },
+    credentials: true,
+  }));
+}
+// Sem CORS_ORIGINS não há middleware de CORS: o navegador não recebe
+// Access-Control-Allow-Origin e barra qualquer leitura cross-origin, enquanto o
+// app (same-origin) segue funcionando igual.
+
 // Limite alto para suportar importações em lote (planilhas grandes).
 app.use(express.json({ limit: '50mb' }));
 
@@ -93,18 +138,38 @@ app.get('/api/meta/cell-usage', authRequired, async (req, res, next) => {
   }
 });
 
-// Rotas protegidas por JWT. `escritaRequerAdmin` vem logo depois do
-// authRequired: consultar (GET) é liberado a qualquer usuário autenticado;
-// lançar/editar/excluir exige perfil 'admin'.
-const protegidas = [authRequired, escritaRequerAdmin];
+// Rotas protegidas por JWT, cada grupo declarando o RECURSO que atende (v1.9
+// Fase 3). `exigePermissao` resolve as duas regras de uma vez:
+//   leitura — exige algum módulo que carregue aquele recurso;
+//   escrita — exige um módulo que GRAVE nele **e** perfil admin.
+// Token sem `modulos` (versão anterior, ou .env antigo) recebe todos os módulos,
+// o que mantém toda instalação existente funcionando sem editar arquivo nenhum.
+//
+// Declarar por GRUPO e não por rota é de propósito: módulo novo nasce protegido
+// sem depender de alguém lembrar de proteger cada rota nova — a mesma razão pela
+// qual o `escritaRequerAdmin` da 1.7.0 barrava por método HTTP.
+const protegidas = (recurso) => [authRequired, exigePermissao(recurso)];
 
-app.use('/api/fornecedor', protegidas, fornecedorRoutes);
-app.use('/api/tag', protegidas, tagRoutes);
-app.use('/api/itens', protegidas, itensRoutes);
-app.use('/api/custos', protegidas, custosRoutes);
-app.use('/api/folha', protegidas, folhaRoutes);
-app.use('/api/caixa', protegidas, caixaRoutes);
-app.use('/api/recorrentes', protegidas, recorrentesRoutes);
+app.use('/api/fornecedor', protegidas('fornecedor'), fornecedorRoutes);
+app.use('/api/tag', protegidas('tag'), tagRoutes);
+// O router de itens atende DOIS recursos: as rotas de subcategoria vivem sob
+// /api/itens/subcategorias desde a 1.4.1. Separá-las aqui é o que permite dar a
+// tela de Categorias a alguém sem lhe dar os itens — ver a nota de granularidade
+// em utils/modulos.js.
+app.use(
+  '/api/itens',
+  protegidas((req) => (req.path.startsWith('/subcategorias') ? 'subcategorias' : 'itens')),
+  itensRoutes,
+);
+app.use('/api/custos', protegidas('custos'), custosRoutes);
+app.use('/api/folha', protegidas('folha'), folhaRoutes);
+app.use('/api/caixa', protegidas('caixa'), caixaRoutes);
+app.use('/api/recorrentes', protegidas('recorrentes'), recorrentesRoutes);
+app.use('/api/categorias', protegidas('categorias'), categoriaRoutes);
+// Conferência de notas — alcançada pelo módulo `notas.validacao`.
+app.use('/api/notas', protegidas('notas'), notasRoutes);
+// Só o módulo `sistema.usuarios` alcança este recurso.
+app.use('/api/usuarios', protegidas('usuarios'), usuariosRoutes);
 
 // --- Frontend estático (produção / app empacotado) ------------------------
 // Quando há um build do frontend disponível, o próprio Express o serve na mesma
@@ -166,6 +231,10 @@ export async function startServer({ port, staticDir } = {}) {
   if (staticDir) process.env.FRONTEND_DIST = staticDir;
   try {
     await initSheets();
+    // Ordem importa: as categorias primeiro, porque a semeadura das
+    // subcategorias chama exigeTag() ao decidir se limpa a TAG — e exigeTag lê o
+    // catálogo de categorias.
+    await carregarCategorias();
     await carregarSubcategorias();
   } catch (e) {
     console.error('[initSheets] Falha ao inicializar a planilha:', e.message);

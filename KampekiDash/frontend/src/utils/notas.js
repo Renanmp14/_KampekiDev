@@ -47,6 +47,14 @@ export const qtdFmt = (v) => toNum(v).toLocaleString('pt-BR', { maximumFractionD
  * fornecedor + nº + data, que é o mesmo critério de identidade já usado desde a
  * 1.5.1. Duas linhas da mesma nota (o mesmo item lançado 2x, ou itens vizinhos
  * no modo multi-item) colapsam numa nota só.
+ *
+ * ⚠ ESPELHO DE REGRA (v1.9 Fase 2): a MESMA regra existe em
+ * `backend/src/utils/nota-chave.js`, onde é ela que a aba NOTAS_VALIDACAO grava.
+ * Os dois lados têm de produzir a chave IDÊNTICA — inclusive o placeholder "—"
+ * que `normalizarLinhas` (acima) põe no lugar de campo vazio. Divergir faz a
+ * mesma nota ter duas identidades e o visto "desaparecer" sem erro na tela.
+ *
+ * Mexeu aqui? Mexa lá também. Há teste travando os dois formatos.
  */
 export const chaveNota = (l) => (l.chave || `${l.fornecedor}|${l.numNota}|${l.data}`);
 

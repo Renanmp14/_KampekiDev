@@ -9,10 +9,13 @@ import SubcategoriasModal from '../components/SubcategoriasModal.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { podeEscrever } from '../api/client.js';
 import { parseItens } from '../utils/importParse.js';
-import { categoriaBadgeClass } from '../utils/format.js';
+// v1.9: isFolha e o badge vêm do catálogo de categorias (antes eram uma lista
+// fixa neste arquivo e um casamento por prefixo em format.js).
+import {
+  isFolha, carregarCategorias, classeBadge as categoriaBadgeClass,
+} from '../utils/categorias.js';
 
-const CATEGORIAS_FOLHA = ['FOLHA CANOAS', 'FOLHA POA', 'FOLHA TELE'];
-const isFolha = (cat) => CATEGORIAS_FOLHA.includes(String(cat || '').toUpperCase());
+
 
 // Opção especial do filtro de Tag: filtra os itens SEM nenhuma tag.
 const SEM_TAG = '(sem tag)';
@@ -104,9 +107,12 @@ export default function Itens() {
   async function carregar() {
     setLoading(true);
     try {
+      // Catálogo de categorias junto: `isFolha` decide se o item guarda Tag e
+      // precisa estar resolvido antes do primeiro render (ver utils/categorias.js).
       const [lista, subs, tgs, pend] = await Promise.all([
         itensApi.listar(), itensApi.subcategorias(), tagApi.listar(),
         custosApi.itensAClassificar().catch(() => []),
+        carregarCategorias(),
       ]);
       setItems(lista);
       setSubcats(subs);

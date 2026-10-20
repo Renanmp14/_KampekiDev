@@ -4173,3 +4173,909 @@ o `v1.8.2` em `2026-09-11T00:00:55Z`, ambos com 6 arquivos. Fecha a pendência a
 - **`.env` local de dev com a chave revogada** — segue impedindo qualquer teste contra a
   planilha na máquina de desenvolvimento.
 - **Sem trava de escrita concorrente** — inerente a usar planilha como banco (§22.2).
+
+---
+
+## Versão 1.8.3 — Edição em massa de Categoria / Subcategoria
+
+> Publicada e implantada em **11/09/2026**. O cliente já está rodando.
+
+### Motivação
+
+A edição em massa já permitia trocar TAG, FORNECEDOR, VALOR_UNIT e QTD. Faltava
+poder trocar a **classificação** (CATEGORIA + SUB_CATEGORIA) de vários custos de
+uma vez — útil para corrigir custos importados com classificação errada, ou
+reclassificar um lote inteiro sem editar um a um.
+
+Como CATEGORIA e SUB_CATEGORIA sempre andam juntas (a categoria é derivada da
+subcategoria), o modal apresenta os **dois campos em sequência** sempre que a
+opção "Categoria / Subcategoria" é escolhida.
+
+### Regras de negócio
+
+1. **Dois campos, uma operação:** o usuário pode escolher a categoria primeiro
+   (filtra as subcategorias) ou digitar a subcategoria diretamente (a categoria
+   é preenchida automaticamente). A subcategoria é obrigatória; a categoria
+   sozinha não basta.
+2. **Categoria derivada no backend:** o frontend envia apenas a subcategoria como
+   `valor`; o backend chama `categoriaDe(sub)` para obter a categoria, usando o
+   mesmo mapa fixo + dinâmico de sempre (`switch-categoria.js` + aba
+   SUBCATEGORIA). Subcategoria desconhecida é rejeitada.
+3. **Só custos, não itens:** diferente da reclassificação via edição individual
+   (que altera o cadastro do item e propaga a todos os custos dele), a edição em
+   massa de classificação altera **apenas os custos selecionados**. O cadastro
+   do item permanece intacto. Isso é intencional — o caso de uso é corrigir
+   custos específicos, não mudar a classificação de um item inteiro.
+4. **Gravação:** duas chamadas a `updateColumnForUuids` (uma por coluna:
+   SUB_CATEGORIA e CATEGORIA), ambas com `fresh: true` (posicional). Mesmo
+   padrão de TAG/FORNECEDOR.
+
+### Changelog técnico — 1.8.3 (por arquivo)
+
+**Backend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/services/custos.js` | `CAMPOS_MASSA` ganhou `CLASSIFICACAO`; nova função `atualizarClassificacaoEmMassa(uuids, subCategoria)` — valida a sub, deriva a categoria via `categoriaDe()`, grava `SUB_CATEGORIA` + `CATEGORIA` com `updateColumnForUuids` (2 chamadas). `atualizarEmMassa` roteia `CLASSIFICACAO` para ela antes de checar campos numéricos. |
+
+**Frontend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/pages/Custos.jsx` | Novo estado `bulkCategoria`; 3 `useMemo` para a cascata do modal (`bulkCategoriaResolvida`, `bulkSubcatsDaCategoria`, `bulkSubcatNomes`); opção "Categoria / Subcategoria" no `<select>` de campo; quando `CLASSIFICACAO` é selecionado, renderiza dois `SearchableSelect` (Categoria e Subcategoria) com cascata — escolher subcategoria preenche a categoria automaticamente; validação local bloqueia se subcategoria não foi selecionada; nota explicativa no modal avisa que o cadastro do item não é alterado; `abrirBulk` e troca de campo limpam `bulkCategoria`. |
+
+### Validação
+
+- `node --check` OK em `custos.js`.
+- `vite build` OK (**1278 módulos**; único aviso é o de tamanho de chunk,
+  pré-existente).
+- **NÃO exercitado:** escrita real na planilha e aparência renderizada (mesma
+  pendência das versões anteriores — `.env` de dev com chave revogada).
+
+### Pendências que permanecem
+
+- 🔴 **CORS com wildcard** (`app.use(cors())`) — aberto desde a **1.5.2**. É a
+  pendência de segurança mais antiga, e o app está na internet. **Seis versões**
+  já passaram por cima dela.
+- **IP público efêmero** na VM — converter para *Reserved* ou agendar a
+  sincronização do DuckDNS.
+- **Testes fora do repositório** — seguem em pasta temporária. Promovê-los a
+  `backend/test/` continua sendo a maior melhoria disponível.
+- **`.env` local de dev com a chave revogada** — segue impedindo qualquer teste
+  contra a planilha na máquina de desenvolvimento.
+- **O modelo de 4 passos** (categoria -> subcategoria -> item -> custo) fica como
+  está por decisão do gestor, com a ressalva registrada acima: se o cliente
+  reclamar, a saída preferida é fechar o fluxo numa tela só, não afrouxar a
+  invariante de que a categoria é derivada da subcategoria.
+- **Sem trava de escrita concorrente** — inerente a usar planilha como banco.
+
+---
+
+## Versão 1.9 — Fase 1: **Categoria cadastrável** (+ CORS fechado)
+
+> `desktop/package.json` e `frontend/package.json` em **1.9.0** (bump feito em
+> 19/10/2026, depois do teste manual das três frentes). **Ainda não publicada** —
+> commit, tag e deploy nos dois destinos seguem pendentes.
+>
+> A 1.9 foi definida em dois documentos aprovados pela administração em 19/10/2026
+> (`Definicao_1.9_Kampeki_Finance.html` e `Apresentacao_1.9_Kampeki_Finance.html`),
+> em **três frentes independentes**: (1) categoria cadastrável, (2) tela de
+> validação de notas, (3) permissão por módulo. Esta sessão entregou a **Fase 1**
+> e, no mesmo pacote, a pendência de **CORS** — que uma versão cujo tema é
+> controle de acesso não podia deixar de pé.
+
+### Decisões fechadas antes de escrever código
+
+As duas primeiras valem para as fases seguintes e ficam registradas aqui para não
+serem redecididas:
+
+| # | Decisão | Resposta |
+|---|---|---|
+| 2 | "Só Dash Custos" precisa esconder o **dado** ou basta esconder as **telas**? | **Telas.** A pessoa não lança, não edita, não apaga e não vê as outras telas — isso é travado no servidor. Quem souber chamar a API direto continua lendo os mesmos números. Endpoints recortados por permissão ficam **fora** do escopo da 1.9. |
+| 6 | Quem valida nota precisa ser admin? | **Sim.** Validar é gravar, e gravar exige admin. Não haverá terceiro perfil. |
+| 3 | Categoria nova escolhe o **grupo**? | **Sim** — campo `GRUPO` no cadastro, como a apresentação mostrou. Sem ele, toda categoria nova de custo normal cairia em "Outros" nos gráficos. |
+
+### Duas correções de premissa, achadas na leitura do código
+
+Os documentos foram escritos lendo a 1.8.3, e a conferência contra o código
+derrubou duas afirmações deles:
+
+**1. Bug latente em `subcategoria.js` — corrigido.** `aplicarCascata`
+terminava com um `if` **sem corpo**:
+
+```js
+  if (it.n)
+  return { itens: it.n, custos: cu.n };
+```
+
+O `return` era condicional: sem nenhum **ITEM** na subcategoria, a função
+devolvia `undefined`, e tanto `editar()` quanto `remover()` desestruturam o
+retorno — `TypeError`. Passava `node --check` porque é sintaxe válida. Importava
+agora porque a definição manda o `categoria.js` **espelhar** esse arquivo: o bug
+seria copiado. Corrigido no original e coberto por teste de regressão no espelho
+("a cascata roda mesmo quando NENHUM item casa").
+
+**2. As categorias são 6, não 8.** Os dois documentos dizem 8. São
+`CMV`, `DESPESA ADMINISTRATIVA`, `DISTRIBUIÇÃO DE LUCRO`, `FOLHA CANOAS`,
+`FOLHA POA`, `FOLHA TELE` (a `IMPOSTOS` saiu na 1.1.0). Confirmado **contra a
+planilha real**: a semeadura varreu SUBCATEGORIA, ITENS e CUSTOS e não achou
+nenhuma categoria além dessas 6.
+
+### Como ficou — o catálogo dinâmico
+
+O mesmo movimento da 1.4.1 com as subcategorias, um nível acima: a aba manda, o
+código é **semente + fallback**.
+
+```
+CATEGORIA: | UUID | CATEGORIA | COMPORTAMENTO | GRUPO | ATIVO |
+   COMPORTAMENTO: folha | custo    -> folha => exige TAG e entra no módulo Folha
+   GRUPO        : CMV | Despesas | Folha | Outros
+   ATIVO        : SIM | NAO        -> sai dos selects, o histórico fica
+```
+
+**`exigeTag` continua síncrono, e é isso que faz a frente caber.** Ela é o eixo
+de sete comportamentos espalhados por 8 pontos (`custos.js`, `itens.js` x3,
+`recorrentes.js` x2, `subcategoria.js`, `folha.js`). Tornar a lista dinâmica
+propagou tudo de uma vez **sem tocar em nenhum desses chamadores** — o catálogo
+vive em memória, exatamente como o `dynamicMap` das subcategorias, e por exatamente
+o mesmo motivo. Torná-la assíncrona teria obrigado a mexer nos 8.
+
+**Fallback deliberado:** categoria fora do catálogo cai na lista fixa do código.
+É o comportamento da 1.8.3, e é o que garante que uma instalação cuja aba
+`CATEGORIA` nunca seja preenchida continue funcionando igual.
+
+**A semente recolhe o que está nos dados, não só o que está no código.** Até a
+1.8.3 `criar`/`editar` de subcategoria validavam contra `categoriasFixas`, então a
+aplicação não deixava criar categoria nova — mas nada impedia alguém de digitar
+uma direto na planilha, que é aberta no dia a dia. Semear só o código deixaria
+essa categoria fora dos selects e dos filtros. Categoria desconhecida com nome de
+folha é semeada como folha; as outras vão para **"Outros"** de propósito —
+adivinhar CMV ou Despesas erraria calado e mudaria um gráfico, enquanto "Outros"
+é visível na tela e pede correção.
+
+**Marcador de semeadura única** (`CATEGORIA!A2` = `SEMEADO_V190`), pela mesma
+razão que a 1.4.1 pagou para aprender: sem ele, uma categoria excluída
+ressuscitaria no próximo boot, porque continua existindo na semente do código.
+
+### A duplicação no frontend era o trabalho de verdade
+
+A lista de categorias de folha estava **copiada como texto em 4 lugares**, e os
+grupos dos dashboards em **2** (`utils/agg.js` e, de novo, `dash/DashCustos.jsx`).
+Era essa duplicação que fazia "criar categoria" exigir nova versão do programa:
+a categoria podia nascer no backend e a tela ainda não pedir a Tag, e o gráfico
+de composição jogá-la em "Outros" mesmo assim.
+
+Agora há **um** catálogo (`frontend/src/utils/categorias.js`), e `agg.js` e
+`format.js` **reexportam** dele para os pontos de uso não mudarem de forma.
+
+> **O detalhe que faz isso funcionar e é fácil errar:** `isFolha` e `grupoDe` são
+> síncronos (estado de módulo, não de React), porque são chamados dentro de
+> `useMemo` em vários arquivos. Mudar o módulo **não** dispara render. Então cada
+> página dá `await carregarCategorias()` **dentro do mesmo `Promise.all`** que
+> carrega seus dados, antes do `setState` — assim o render que mostra os dados já
+> lê o catálogo certo. Num efeito separado, o primeiro render decidiria sobre o
+> campo Tag (e sobre o grupo do gráfico) com a semente do código.
+
+**De graça:** o badge colorido deixou de casar o nome por prefixo
+(`c.startsWith('FOLHA')`, em `format.js`) e passou a derivar do `COMPORTAMENTO` —
+uma categoria de folha com outro nome ficava sem o badge verde.
+
+### A mudança perigosa, e a defesa prometida ao cliente
+
+Criar categoria é inofensivo. **Trocar o comportamento** de uma que já tem
+lançamento reinterpreta o passado, então o backend **recusa** com
+`409 CONFIRMACAO_NECESSARIA` e devolve o impacto; a tela mostra números e só então
+oferece confirmar. Os dois sentidos têm estragos diferentes:
+
+| Mudança | O que o modal informa |
+|---|---|
+| **custo -> folha** | quantos custos/itens ficam **sem TAG** (antes a categoria não pedia), e quanto valor **entra** nos totais da Folha. Aponta a edição em massa de TAG (1.3.3) como o conserto. |
+| **folha -> custo** | quanto valor **sai** da Folha, e quantos registros **perdem a TAG** — que é apagada, mesma regra de mover subcategoria para fora da folha. |
+
+Categoria **sem uso** troca de comportamento sem pedir confirmação: não há
+passado para reinterpretar, e a pergunta seria ruído. Mudar só o `GRUPO` também
+não pergunta.
+
+**Excluir só é permitido sem uso.** Diferente da subcategoria — que ao ser
+excluída *desclassifica* itens e custos, um estado que o sistema já sabe tratar —
+aqui não existe destino: a categoria é derivada da subcategoria, então apagar uma
+em uso deixaria subcategorias apontando para o vazio. Com uso, a resposta é
+`ATIVO=NAO`, e a mensagem diz isso. O botão "Excluir" **só aparece** sem uso: não
+vale oferecer um botão que sempre falha.
+
+### O CORS — pendência de seis versões, fechada
+
+Era `app.use(cors())`: wildcard, qualquer origem, com o app na internet. Significava
+que uma página qualquer podia disparar requisições autenticadas contra a API usando
+o navegador de quem estivesse logado.
+
+**A troca foi segura porque nenhum dos três caminhos é cross-origin** — e isso foi
+verificado, não presumido:
+
+| Caminho | Por quê |
+|---|---|
+| desktop | o Electron carrega `http://127.0.0.1:<porta>` do **próprio** Express, que serve o frontend e o `/api` na mesma origem (`desktop/main.js:352`) |
+| web | o Caddy serve o frontend e faz proxy do `/api` na mesma origem |
+| dev | o Vite (5173) faz proxy de `/api` para o 3001 **no servidor**, então o navegador também só vê a sua própria origem |
+
+E o frontend sempre chama `/api` em **URL relativa** (`api/client.js`), o que torna
+isso verdade por construção. Requisição same-origin não precisa de cabeçalho CORS
+nenhum, logo **não há o que liberar no uso normal** — o padrão passou a ser
+*nenhum middleware de CORS*.
+
+`CORS_ORIGINS` entra como válvula de escape para um consumidor externo futuro
+(lista de origens; `*` volta ao comportamento antigo e **avisa no log**). Ausente ou
+vazia = nada liberado, que é o padrão em produção. Documentada no `.env.example`.
+**Nenhuma variável nova é obrigatória** — nada precisa mudar em nenhuma máquina.
+
+Verificado com o servidor de pé: `curl -H "Origin: https://site-malicioso.example"`
+não recebe **nenhum** cabeçalho `Access-Control-*`.
+
+### `backend/test/` existe — e a premissa da "chave revogada" era falsa
+
+**Os testes saíram da pasta temporária.** `backend/test/` é a maior melhoria que o
+documento apontava (§22.3), e esta era a versão certa: a 1.9 mexe no mapa de
+categorias, um dos dois pontos onde erro silencioso é mais caro. **62 asserções,
+rodáveis com `npm test --prefix backend`** — as primeiras da história do projeto
+que alguém pode rodar de novo sem reescrever.
+
+- `test/switch-categoria.test.js` (23) — o catálogo puro: fallback da 1.8.3
+  intacto, a aba mandando sobre o código nos dois sentidos, `ATIVO` tirando do
+  select **sem** parar de resolver o histórico, comportamento ilegível virando
+  `custo` (nunca `folha`, que exigiria TAG por acidente), e **reconciliação**
+  (toda categoria com exatamente um grupo, nome repetido não duplicando).
+- `test/categoria.service.test.js` (39) — o serviço contra **dublês da camada de
+  planilha** (`mock.module`), a mesma técnica das baterias da 1.7.1/1.8.0: a
+  semeadura rodando **uma** vez, categoria excluída **não** ressuscitando, a
+  semente recolhendo categoria que só existe nos dados, a trava de confirmação
+  **não gravando nada** quando recusa, a cascata da renomeação com **uma escrita
+  por aba** (não uma por linha), a TAG limpa em folha->custo, e a regressão do
+  `if` sem corpo.
+
+> **Achado que corrige o registro deste documento.** A verificação incluiu subir
+> o backend de verdade — e ele **autenticou**. O `.env` de desenvolvimento **não**
+> está com a chave revogada: ele aponta para a planilha **de produção**
+> ("Kampeki Finance", 11.496 linhas em CUSTOS) com credencial **válida**. A
+> pendência "`.env` local com a chave revogada", repetida desde 26/07 em todas as
+> versões, é **falsa** — e, com ela, a premissa de que "escrita real não
+> exercitada" fosse inevitável nesta máquina.
+>
+> **Efeito colateral do teste, declarado:** esse boot **criou a aba `CATEGORIA` na
+> planilha de produção** e semeou as 6 categorias (header + marcador
+> `SEMEADO_V190` + 6 linhas). É **exatamente** a migração que o deploy da Fase 1
+> faria, e é **aditiva**: `initSheets` só cria aba que falta e o `carregar()` só dá
+> append na aba nova — **nenhuma aba ou linha pré-existente foi tocada**. Mesmo
+> assim, foi uma escrita em produção feita como efeito de um teste, não uma
+> operação pedida, e fica registrada como tal. **O gestor revisou e decidiu
+> mantê-la** (19/10/2026), por ser exatamente a migração que o deploy da Fase 1
+> executaria — a aba fica, com as 6 categorias semeadas.
+>
+> **Consequência que vale mais que o episódio:** dev e produção compartilham a
+> mesma planilha, então **qualquer** `npm run dev` nesta máquina escreve no dado do
+> cliente. Isso merece uma planilha de desenvolvimento separada — é o que transforma
+> "escrita real não exercitada" em algo que se pode exercitar sem risco.
+
+### Changelog técnico — 1.9 Fase 1 (por arquivo)
+
+**Backend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/utils/switch-categoria.js` | `COMPORTAMENTOS`, `GRUPOS_CATEGORIA`, `categoriasSemente` (as 6, com grupo igual ao que os dashboards já faziam), `normalizarComportamento`/`normalizarGrupo`, catálogo em memória (`setCategoriasDinamicas`), `listarCategorias`/`nomesCategorias`/`categoriaInfo`/`grupoDeCategoria`. **`exigeTag` consulta o catálogo** e cai na lista fixa como fallback; segue síncrona. |
+| `src/services/categoria.js` | **Novo.** `carregar` (semeadura única com marcador + varredura dos dados), `sincronizar`, `listar`, `nomes`, `listarGestao` (uso por aba), `impacto` (prévia sem gravar), `criar`, `editar` (cascata em SUBCATEGORIA/ITENS/CUSTOS + limpeza de TAG + trava de confirmação), `definirAtivo`, `remover` (só sem uso). |
+| `src/routes/categoria.js` | **Novo.** `GET /`, `/opcoes`, `/gestao`; `POST /impacto`, `/`, `/editar`, `/ativo`, `/remover`. Devolve **409 + impacto** em `CONFIRMACAO_NECESSARIA` e `CATEGORIA_EM_USO`. |
+| `src/services/sheets.js` | Aba `CATEGORIA` em `TABS` (o `initSheets` cria sozinho). |
+| `src/services/subcategoria.js` | **bug do `if` sem corpo corrigido**; a validação de categoria passou de `categoriasFixas` para `nomesCategorias()` (só ativas) em `criar`/`editar`, com `sincronizarCategorias()` antes — categoria criada em outra máquina não pode ser recusada aqui. |
+| `src/routes/itens.js` | `/categorias` virou **assíncrona** e relê o catálogo, pelo mesmo motivo de `/subcategorias`: sem isso, categoria criada em outra máquina só apareceria no próximo reinício. |
+| `src/app.js` | **CORS negado por padrão** com `CORS_ORIGINS` como válvula; monta `/api/categorias`; `carregarCategorias()` no boot **antes** de `carregarSubcategorias()` (a semeadura das subs chama `exigeTag`, que lê o catálogo). |
+| `package.json` | `"test": "node --test --experimental-test-module-mocks"`. |
+| `.env.example` | Bloco documentando `CORS_ORIGINS` (opcional, vazio em produção). |
+| `test/switch-categoria.test.js`, `test/categoria.service.test.js` | **Novos** — 62 asserções. |
+
+**Frontend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/utils/categorias.js` | **Novo** — o catálogo único: `carregarCategorias` (promessa compartilhada, nunca rejeita), `isFolha`, `grupoDe`, `gruposAtivos`, `listarCategorias`, `classeBadge`, `CORES_GRUPO`, `GRUPOS_CATEGORIA`. Estado de módulo para continuar síncrono. |
+| `src/pages/Categorias.jsx` | **Novo** — cadastro, alternador folha x custo normal, select de grupo, busca, "mostrar desativadas", contagem de uso por categoria, e o modal de confirmação com o impacto. Usa os componentes das outras telas. |
+| `src/utils/agg.js` | `GRUPOS`/`grupoDe` deixaram de ser lista fixa: **reexportados** de `categorias.js` (mantém `DashPeriodo.jsx` e `drillPeriodo.js` intactos). |
+| `src/utils/format.js` | `categoriaBadgeClass` **reexportado** de `categorias.js` — deriva do comportamento, não do prefixo do nome. |
+| `src/pages/Custos.jsx` | Lista fixa de folha removida; `isFolha` e o badge vêm do catálogo, carregado no mesmo `Promise.all` (com `forcar` no ↻ Atualizar). |
+| `src/pages/Itens.jsx` | Idem. |
+| `src/pages/dash/DashCustos.jsx` | **Segunda cópia** dos grupos removida; `grupoDe` do catálogo e as cores de `CORES_GRUPO`. |
+| `src/pages/dash/DashPeriodo.jsx` | Catálogo carregado no `Promise.all` (usa `grupoDe` na comparação por grupo e no drill). |
+| `src/api/resources.js` | `categoriasApi` (listar/opcoes/gestao/impacto/criar/editar/definirAtivo/remover). |
+| `src/api/client.js` | O erro passou a **carregar `status`, `code` e `impacto`** do corpo. Antes só a mensagem sobrevivia, e o payload do 409 se perdia aqui. |
+| `src/App.jsx`, `src/components/Layout.jsx` | Rota `/categorias` e item no menu, em "Lançamentos". |
+| `src/styles.css` | `.caixa-tipo.ativo` genérico — o alternador do Caixa foi reusado fora dele. |
+
+### Validação
+
+- **62/62** em `npm test --prefix backend` (`node --test`), **dentro do repositório**.
+- `node --check` OK nos 7 arquivos de backend tocados.
+- `vite build` OK — **1280 módulos** (1278 na 1.8.3 + `categorias.js` + `Categorias.jsx`); único aviso é o de tamanho de chunk, pré-existente.
+- **Backend subiu de verdade:** `/api/health` -> `{"ok":true}`, `/api/version` -> `1.8.3`, e o `initSheets` criou e semeou a aba `CATEGORIA` **na planilha real** (ver o achado acima).
+- **CORS verificado no servidor de pé:** origem forasteira não recebe nenhum cabeçalho `Access-Control-*`.
+- **NÃO exercitado:** a **aparência renderizada** — nenhuma tela foi aberta em navegador ou aparelho. E, embora a semeadura tenha rodado contra a planilha real, **criar/editar/excluir categoria pela tela** não foi exercitado contra ela (só contra os dublês).
+
+### Correções da validação manual da Fase 1 (19/10/2026)
+
+O gestor validou a Fase 1 criando a categoria `FOLHA POA PRESENCIAL`
+(comportamento `folha`, grupo `Folha`) e relatou dois sintomas: **não conseguiu
+cadastrar item nela** e **ela não apareceu no Dash Folha**. A categoria estava
+correta na planilha (`folha | Folha | ATIVO=SIM`) — com **0 subcategorias, 0
+itens, 0 custos**. Os dois sintomas tinham a mesma raiz, e a apuração achou de
+quebra um bug que não era o relatado.
+
+#### 1. A categoria nova nascia **inerte** — falha de affordance
+
+**A categoria de um item não é escolhida: é derivada da subcategoria**
+(`itens.js` → `categoriaDe(SUB_CATEGORIA)`; o formulário só tem o campo
+Subcategoria, e a Categoria é somente leitura). Uma categoria com **zero
+subcategorias** não tem porta de entrada: não aceita item, logo não aceita custo,
+logo não aparece em dashboard nenhum.
+
+E o Dash Folha **não lista categorias — lista lançamentos** (`folha.listar()`
+projeta os custos cuja categoria se comporta como folha). Com 0 custos, não havia
+o que exibir. **O sintoma 2 era consequência do 1**, não um bug.
+
+A capacidade existia (o modal "Subcategorias" da tela de Itens já oferecia a
+categoria nova — foi uma das coisas que a Fase 1 destravou, pois antes a lista era
+fixa em código e recusava categoria nova). O que faltava era a **saída na tela
+onde o problema aparece**: a tabela de Categorias exibia "subcategorias: 0" e não
+oferecia nada a respeito. É falha contra o que a apresentação prometeu como efeito
+automático de criar a categoria — "✓ aceita subcategorias novas dentro dela".
+
+Agora a tela de Categorias tem **"+ Subcategoria"** por linha (realçado quando a
+contagem é 0), o **0 vem marcado com ⚠** e uma faixa acima da tabela nomeia as
+categorias ativas sem subcategoria, explicando que o item recebe a categoria
+*pela* subcategoria. O modal avisa, quando a categoria é de folha, que os itens
+criados nela já aceitam Tag e que os custos entram no Dash Folha.
+
+#### 2. 🔴 `folha.listar()` não re-sincronizava o catálogo — erro silencioso
+
+Achado durante a apuração, **não** foi o que o gestor relatou. O filtro de
+`folha.listar()` é `exigeTag`, que consulta o catálogo **em memória** — e cada
+processo tem o seu (a VM e o backend embutido de cada desktop). Sem sincronizar
+antes de filtrar, um custo numa categoria de folha criada em **outro processo**
+era **silenciosamente descartado**: Dash Folha, página Folha e Análise por Período
+mostrariam totais **menores que a realidade**, sem erro nenhum na tela.
+
+É a pior forma de estar errado — some dinheiro do relatório e ninguém percebe. E é
+a mesma classe de problema que a sessão de 08/08 resolveu nas subcategorias com
+`sincronizar()`; aqui faltou quando as categorias viraram cadastro.
+
+Custo da correção: no máximo **1 leitura por janela de 10s** (a janela de leitura
+do `sheets.js` e o `emVoo` colapsam as repetidas), e falha de leitura **preserva**
+o catálogo atual.
+
+> **O teste foi provado contra o bug.** Removendo o `await sincronizarCategorias()`,
+> **3 dos 6** casos falham — exatamente os três entre processos — e os outros 3
+> continuam passando, o que mostra que a bateria é específica e não quebra por
+> qualquer motivo.
+
+#### Lacuna conhecida que permanece
+
+`exigeTag` é consultado em outros 7 pontos que **não** re-sincronizam o catálogo
+(`custos.js` no lançamento, `itens.js` ×3, `recorrentes.js` ×2,
+`subcategoria.js`). Lá a consequência é mais branda — decide se a TAG é pedida ou
+preservada, e a TAG é opcional desde a 1.3.1 —, enquanto no `folha.listar()` ela
+**descartava linha**. Acrescentar uma leitura em cada caminho de escrita
+multiplicaria as leituras contra a cota do Google, que já estourou em 09/08. Fica
+registrado como decisão consciente, a revisitar se aparecer sintoma.
+
+#### Changelog — correções
+
+| Arquivo | O que mudou |
+|---|---|
+| `backend/src/services/folha.js` | `listar()` passou a `await sincronizarCategorias()` antes de filtrar por `exigeTag`. |
+| `backend/test/folha.sincronismo.test.js` | **Novo** — 6 asserções: custo em categoria de folha criada em outro processo aparecendo, o total não sumindo, categoria que deixou de ser folha saindo, categoria de custo seguindo fora, lançamento manual da aba FOLHA entrando sem passar pelo filtro, e falha de leitura não derrubando a listagem. |
+| `frontend/src/pages/Categorias.jsx` | Ação **"+ Subcategoria"** por linha com modal próprio (cria via `itensApi.criarSubcategoria` na categoria da linha); contagem **0 marcada com ⚠**; faixa de aviso listando as categorias ativas sem subcategoria; `semSubcat` (useMemo). |
+
+#### Validação
+
+- **68/68** em `npm test --prefix backend` (eram 62; +6 da regressão).
+- A bateria nova **falha sem a correção** (3/6), conferido.
+- `vite build` OK — 1280 módulos.
+- `node --check` OK em `folha.js` e `categoria.js`.
+- **Validado pelo gestor no app DESKTOP** (19/10/2026): o fluxo
+  categoria -> subcategoria -> item -> custo -> Dash Folha foi percorrido e
+  considerado **funcional**. Primeira vez em várias versões que a aparência
+  renderizada sai da lista de "não exercitado".
+- **NÃO exercitado:** a **versão web** em navegador (só o desktop foi aberto), e os
+  itens destrutivos do roteiro (renomear, folha -> custo, excluir), que não foram
+  rodados por mexerem em dado real de produção.
+
+#### ⚠ Observação registrada — o modelo "categoria só funciona com subcategoria"
+
+> Validado no app **desktop** em 19/10/2026 e considerado **funcional**. Fica como
+> está **por ora**, com a ressalva abaixo registrada de propósito: é um ponto em que
+> o cliente pode não gostar do modelo, e a decisão de mantê-lo foi consciente.
+
+Criar uma categoria **não basta** para usá-la. O fluxo completo é:
+
+```
+Categoria  ->  Subcategoria  ->  Item  ->  Lançamento de custo  ->  aparece nos dashboards
+```
+
+São **quatro** passos em **três** telas diferentes antes de a categoria nova
+produzir qualquer número. A Fase 1 encurtou o caminho (o "+ Subcategoria" saiu da
+tela de Itens para a própria linha da categoria, e o aviso explica a dependência),
+mas **não** mudou o modelo.
+
+**Por que não mudamos.** A categoria é **derivada** da subcategoria em todo o
+sistema — `itens.js` chama `categoriaDe(SUB_CATEGORIA)`, e a `CATEGORIA` nunca é
+enviada pelo frontend. É invariante desde o primeiro dia, e dela dependem o
+lançamento de custo, as quatro importações (planilha, NF-e XML, NFS-e PDF e lote),
+a classificação de itens pendentes, a edição em massa e os recorrentes. Permitir
+item **direto** numa categoria, sem subcategoria, criaria um segundo caminho de
+classificação convivendo com o atual — e com ele a pergunta "qual manda?" em cada
+um desses pontos.
+
+**O que o cliente pode reclamar, e qual seria a saída.** A expectativa natural de
+quem cadastra é que "criar a categoria" já a torne usável. Se a reclamação vier, a
+saída de menor risco **não** é afrouxar a invariante, e sim fechar o fluxo numa
+tela só: ao criar a categoria, oferecer na sequência a subcategoria e o primeiro
+item, no mesmo passo. Isso resolve a fricção percebida sem abrir um segundo modelo
+de classificação. Fica anotado como a opção preferida caso o assunto volte.
+
+#### Requisito registrado para a frente de Usuários (Fase 3)
+
+Levantado pelo gestor em 19/10/2026, antes de a frente começar — **compatibilidade
+com o `.env` que já está instalado**:
+
+| Caso | Comportamento exigido |
+|---|---|
+| `.env` **antigo**, só com `ADMIN_EMAIL` + `ADMIN_PASSWORD` | Continua entrando e é tratado como **admin**, com todos os módulos. É o `.env` que está na máquina do cliente e na VM hoje; nenhuma edição pode ser necessária. |
+| `.env` **novo**, gerado pela tela de usuários | Leva **só** a estrutura nova (`USUARIOS_JSON` com perfil e módulos). **Não** carrega `ADMIN_EMAIL`/`ADMIN_PASSWORD` — a máquina que receber esse arquivo fica restrita àquele perfil. |
+
+Isto confirma a leitura da decisão 1 do documento de definição: o `.env` exportado
+serve para **limitar a máquina**, não para distribuir o usuário (a planilha
+compartilhada já faz isso sozinha). E casa com o modelo de fontes proposto em §1.4:
+aba `USUARIOS` como fonte da verdade, `USUARIOS_JSON` como trava local, admin do
+`.env` como chave de emergência.
+
+> **Teste que não pode faltar antes de liberar a Fase 3:** subir com a aba
+> `USUARIOS` **vazia** e um `.env` antigo (sem `modulos`) e confirmar que o admin
+> entra e vê tudo, como hoje. É o cenário de **toda** instalação existente, e é o
+> que separa "versão nova" de "cliente sem acesso ao sistema".
+>
+> **Segurança:** a senha de admin em uso é curta (os dois documentos já apontavam) e
+> foi exposta em texto durante esta sessão. Rotacioná-la faz parte da entrega da
+> Fase 3 — e o valor dela **não** é registrado neste documento, que é versionado:
+> o projeto já perdeu uma chave assim no achado de 25/07.
+
+### Pendências em aberto
+
+- ~~**Bump de versão — decisão**~~ — **RESOLVIDO** (19/10): as três frentes saem **juntas na 1.9.0**, que é o que o cliente viu na apresentação ("a versão 1.9" com três novidades). `desktop/` e `frontend/` já em 1.9.0.
+- **Teste manual** (agora possível nesta máquina, mas contra produção — ver abaixo):
+  1. Criar categoria de **folha**, criar uma **subcategoria** nela pelo botão
+     "+ Subcategoria" (sem isso ela não aceita item — ver as correções acima),
+     cadastrar um item, lançar um custo, e conferir que a tela de Custos **exige a
+     Tag** e que o lançamento aparece no **Dash Folha**.
+  2. Criar categoria de **custo** com grupo **Despesas** e conferir que ela soma em Despesas no gráfico de composição — **não** em "Outros".
+  3. Trocar o comportamento de uma categoria **com** lançamento e conferir que o modal mostra os números **antes** de deixar salvar.
+  4. **folha -> custo** e conferir **na planilha** que as TAGs dos itens e custos daquela categoria foram apagadas.
+  5. **Renomear** e conferir a cascata nas três abas (SUBCATEGORIA, ITENS, CUSTOS).
+  6. **Desativar** e conferir que sai dos selects **sem** mudar nenhum relatório do histórico.
+- **Planilha de desenvolvimento separada.** O `.env` local aponta para **produção** com credencial válida: qualquer `npm run dev` escreve no dado do cliente. É a pendência mais importante que esta sessão descobriu.
+- ~~**CORS com wildcard**~~ — **FECHADO** nesta versão, após seis versões aberto.
+- ~~**Testes fora do repositório**~~ — **FECHADO** para esta frente (`backend/test/`, 62 asserções). As baterias das versões anteriores seguem perdidas.
+- ~~**`.env` local com a chave revogada**~~ — **a premissa era falsa**; a chave funciona. Substituída pela pendência da planilha de dev.
+- **Senha do admin e segredos** — `ADMIN_PASSWORD` curta para um endereço público; rotacionar junto com a entrega, como os dois documentos recomendam.
+- **IP público efêmero** na VM — converter para *Reserved* ou agendar o DuckDNS.
+- **Sem trava de escrita concorrente** — inerente a usar planilha como banco.
+- **Fases 2 e 3 da 1.9** — Validação de notas e Permissão por módulo, não iniciadas. As decisões 1, 4 e 5 dos documentos seguem abertas (para que serve o `.env` exportado; desvalidar guarda histórico; notas sem número entram na tela).
+
+---
+
+## Versão 1.9 — Fase 3: **Usuários e permissões por módulo**
+
+> **Não publicada.** Versões em **1.9.0**.
+>
+> Feita **antes** da Fase 2 (Validação de notas), a pedido do gestor em
+> 19/10/2026 — invertendo a ordem sugerida pelos documentos. O custo que eles
+> apontavam para essa inversão ("a lista de módulos nasce incompleta e precisa de
+> retrabalho") foi **neutralizado reservando o módulo** `notas.validacao` no
+> catálogo desde já: quando a tela de notas chegar, ela só preenche o lugar e
+> nenhum usuário já cadastrado precisa ser reeditado.
+
+### A distinção que sustenta tudo: recurso ≠ tela
+
+| | O que é | Força |
+|---|---|---|
+| **Recurso** | O que o backend entende. Tem rota própria e pode ser barrado no servidor, em leitura e em escrita. | **trava real** — vale na web mesmo se alguém digitar a URL ou chamar a API direto |
+| **Módulo** | Uma **tela**. Várias telas olham para o mesmo recurso: Dash Custos, Custos, Análise por Período, Visões avançadas e Backup **todas** pedem `GET /api/custos`. | trava de interface — some do menu e a rota é bloqueada no navegador |
+
+**Decisão registrada (19/10/2026): basta esconder as telas.** Quem tem só
+`dash.custos` não lança, não edita, não apaga e não vê as outras telas — isso é
+garantido no servidor. Não se promete que ela esteja impedida de **ler** os mesmos
+números chamando a API direto, porque para o servidor Dash Custos e Custos são a
+mesma consulta. Isolar dado por submódulo exigiria endpoints recortados e ficou
+**fora do escopo**, por escolha explícita antes de escrever código.
+
+### A regra central: escrever é a soma de duas coisas
+
+```
+GRAVAR  =  ter um módulo que grava naquele recurso   E   ter perfil admin
+```
+
+Um **admin** que só tem `dash.custos` **não escreve nada** — não porque o perfil o
+impeça, mas porque nenhum módulo dele grava. É o que torna "dashboard só leitura"
+verdade **por construção**, e não por esconder botão na tela. As duas recusas têm
+códigos e mensagens distintas (`SEM_MODULO` × `SEM_PERFIL`) de propósito: sem
+isso, um usuário de consulta e um admin sem o módulo recebem o mesmo texto e
+ninguém sabe o que pedir a quem administra.
+
+### Leitura reflete o que a TELA carrega, não só o recurso principal
+
+O erro fácil desta frente não é o lado frouxo — é o apertado. Cada módulo declara
+duas listas: `le` (o que aquela tela precisa buscar para funcionar) e `escreve`.
+A tela de Custos lê **seis** recursos (custos, fornecedor, itens, tag,
+subcategorias, categorias); o Dash Custos lê custos **e categorias**, porque
+`carregarCategorias()` entra no mesmo `Promise.all` desde a Fase 1.
+
+> Errar isto não deixa o sistema mais seguro: deixa a tela **quebrada**, com 403
+> no meio do carregamento. Há teste para cada dependência.
+
+### As três fontes de usuário
+
+| Fonte | Papel |
+|---|---|
+| Aba **USUARIOS** | **Fonte da verdade.** É o que a tela cria e edita. Senha em **bcrypt**. |
+| **USUARIOS_JSON** no `.env` | **Trava local da máquina.** Quando existe, só os usuários dela entram ali — a aba é ignorada **naquela instalação**. |
+| **ADMIN_EMAIL / ADMIN_PASSWORD** | **Chave de emergência.** Entra sempre, admin, todos os módulos. Evita trancar o sistema por fora. |
+
+**O requisito do gestor, atendido ponto a ponto:** um `.env` antigo com **apenas**
+`ADMIN_EMAIL` + `ADMIN_PASSWORD` continua entrando e é tratado como **admin com
+todos os módulos**, sem editar arquivo em nenhuma máquina. O `.env` **exportado**
+leva **só** a estrutura nova e **não** carrega o admin — a máquina que o receber
+fica restrita àquele perfil. Isto confirma a **decisão 1** dos documentos: o
+arquivo serve para **limitar a máquina**, não para distribuir o usuário (a
+planilha compartilhada já faz isso sozinha).
+
+### Senha: hash, com o legado aceito
+
+O `.env` guarda senha em **texto** e a comparação era literal. Levar isso para a
+planilha deixaria todas as senhas visíveis para quem abrisse o arquivo no Drive —
+e a planilha é aberta no dia a dia. Então a aba guarda **bcrypt** (`bcryptjs`, JS
+puro, escolhido em vez do `bcrypt` nativo para não quebrar o empacotamento do
+Electron — conferido: instala e roda sem compilação).
+
+- a tela gera o hash; a senha em claro **nunca** é gravada;
+- o login aceita **hash ou senha em claro**, para que todo `.env` existente siga
+  funcionando sem edição;
+- a exportação leva o **hash** — e se o segredo guardado ainda for legado em
+  claro, ela **gera um hash na hora**: o arquivo que sai da tela nunca carrega
+  senha legível;
+- `listar()` **nunca** devolve o segredo, nem o hash (há teste serializando a
+  resposta e procurando por `$2a$`/`$2b$`).
+
+### Compatibilidade — onde a frente pode trancar o cliente fora
+
+É a única frente da 1.9 cujo erro não tem conserto remoto. Três camadas de
+defesa, todas com teste:
+
+1. **`modulos` não declarado = TODOS os módulos.** Vale para a aba (campo em
+   branco), para o `USUARIOS_JSON` (campo ausente) e para o **token** emitido pela
+   1.8.3 — que segue válido por até 7 dias depois do deploy. Lista **vazia** é
+   diferente: é escolha explícita de não dar módulo nenhum.
+2. **Ids inválidos viram lista vazia, não "todos".** O caso perigoso ao contrário:
+   se um erro de digitação no `.env` caísse em `null`, daria acesso **total**.
+3. **O admin do `.env` é acrescentado sempre**, e cadastrar alguém com o e-mail
+   dele é **recusado com a razão** — senão o admin venceria no login e o cadastro
+   novo seria ignorado em silêncio.
+
+### A rota inicial, que ninguém pediu e quebraria
+
+A entrada do app era fixa em `/dash/custos`. Com permissão por módulo, um usuário
+**sem dashboard** cairia direto numa tela proibida e, no pior caso, num
+vai-e-volta de redirecionamento. Agora `rotaInicial()` devolve a **primeira tela
+que a pessoa realmente tem**, na ordem do menu; sem nenhum módulo, ela recebe uma
+explicação ("peça a quem administra para liberar os módulos") em vez de uma tela
+em branco ou um laço.
+
+### Onde a regra é aplicada
+
+```
+1 Login      assina o token com perfil + modulos[]
+2 Middleware exigePermissao(recurso) por grupo de rota   <- trava de verdade
+3 Rotas SPA  ProtectedRoute bloqueia a URL digitada
+4 Menu       Layout mostra só as seções e telas liberadas
+5 Botões     podeEscrever() já escondia a ação (desde a 1.7.0)
+```
+
+As camadas 3, 4 e 5 são experiência; a **2** é a que ninguém contorna. Ela é
+declarada **por grupo de rota**, e não por rota — a mesma razão pela qual o
+`escritaRequerAdmin` da 1.7.0 barrava por método HTTP: **módulo novo nasce
+protegido** sem depender de alguém lembrar de proteger cada rota nova.
+
+### Dois achados durante a implementação
+
+**1. A tabela de módulos dos documentos estava incompleta.** Ela foi escrita antes
+da Fase 1 e não tinha a tela de **Categorias**. Sem `lanc.categorias`, a tela que
+acabamos de criar nasceria sem permissão nenhuma. Incluída.
+
+**2. `/api/itens` atende DOIS recursos.** As rotas de subcategoria moram sob
+`/api/itens/subcategorias` desde a 1.4.1, e o "+ Subcategoria" da tela de
+Categorias precisa delas. Se o recurso fosse só `itens`, dar a tela de Categorias
+a alguém lhe daria **itens e** a possibilidade de apagá-los. O middleware passou a
+aceitar uma **função** no lugar do nome do recurso, resolvendo
+`subcategorias` × `itens` pelo caminho. Limite que **permanece**, registrado em
+`utils/modulos.js`: quem tem `lanc.categorias` consegue mexer em **subcategoria**
+pela API, ainda que a tela dele não ofereça — mas **não** em item nem em custo.
+
+### Changelog técnico — 1.9 Fase 3 (por arquivo)
+
+**Backend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/utils/modulos.js` | **Novo** — fonte da verdade da permissão: `MODULOS` (16, cada um com `secao`, `rotulo`, `le[]`, `escreve[]`), `modulosEfetivos` (a regra de compatibilidade), `normalizarModulos`, `podeLerRecurso`, `podeEscreverRecurso`, `catalogoPorSecao`. |
+| `src/services/usuarios.js` | Reescrito: lê a aba `USUARIOS` (assíncrono), `bcryptjs` com aceite do legado em claro, as três fontes com a trava local, CRUD (`criar`/`atualizar`/`remover`/`listar`), `gerarHash`, `conferirSenha` e `exportarEnv`. `listar()` nunca devolve segredo. |
+| `src/middleware/auth.js` | `exigePermissao(recurso)` — recurso por nome **ou função** (`/api/itens` serve dois); leitura exige módulo, escrita exige módulo **+** admin; `SEM_MODULO` × `SEM_PERFIL`. `escritaRequerAdmin` mantida e ainda exportada. |
+| `src/routes/auth.js` | `POST /login` virou **assíncrono** (pode ler a aba) e assina o token com `modulos`; a resposta devolve `nome` e `modulos`. |
+| `src/routes/usuarios.js` | **Novo** — `GET /modulos`, `/perfis`, `/`; `POST /`, `/exportar`; `PUT /:uuid`; `DELETE /:uuid`. |
+| `src/services/sheets.js` | Aba `USUARIOS` em `TABS` (`UUID\|EMAIL\|NOME\|HASH_SENHA\|PERFIL\|MODULOS\|ATIVO\|CRIADO_EM`). |
+| `src/app.js` | Cada grupo declara seu recurso via `protegidas(recurso)`; monta `/api/usuarios`. |
+| `package.json` | `bcryptjs` ^3.0.3. |
+| `.env.example` | Bloco reescrito: as três fontes, os 16 ids de módulo, o aceite do legado e o alcance real da trava. |
+| `test/modulos.test.js`, `test/usuarios.test.js`, `test/auth.middleware.test.js` | **Novos** — 89 asserções. |
+
+**Frontend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/utils/navegacao.js` | **Novo** — mapa rota↔módulo e as seções do menu, lido por `Layout`, `App` e `ProtectedRoute`. `secoesVisiveis()` (seção sem item não aparece) e `rotaInicial()`. |
+| `src/pages/Usuarios.jsx` | **Novo** — lista, formulário, **árvore de módulos** com marcar/desmarcar por seção (vinda do backend), e o painel de exportação do `.env` com copiar/baixar. Avisa nas DUAS combinações incoerentes: perfil "pode lançar" sem nenhum módulo que grava, e — achado no teste do gestor em 19/10 — perfil "Só consulta" **com** telas de lançamento marcadas, que é o erro mais provável porque o formulário começa em "Só consulta". |
+| `src/api/client.js` | `setModulos`/`getModulos`/`temModulo`; os módulos saem no `clearToken` junto do perfil. Ausente = todos (compatível com a sessão aberta na 1.8.3). |
+| `src/api/resources.js` | `usuariosApi`; o login guarda os módulos da resposta. |
+| `src/components/ProtectedRoute.jsx` | Aceita `modulo` e manda quem não tem para a primeira tela que tem; sem nenhuma, renderiza `SemAcesso`. |
+| `src/App.jsx` | Cada rota declara seu módulo via `moduloDaRota`; rota `/usuarios`; a entrada `/` virou `rotaInicial()`. |
+| `src/components/Layout.jsx` | As seções saíram para `utils/navegacao.js`; o menu usa `secoesVisiveis()`. |
+
+### Validação
+
+- **157/157** em `npm test --prefix backend` (eram 68; **+89** desta frente).
+  - `modulos.test.js` (30): compatibilidade (`null` = todos; token da 1.8.3; ids
+    inválidos **não** virando "todos"), "admin com só dashboard não grava nada",
+    `sistema.usuarios` inalcançável sem o módulo, o reservado de notas, e
+    integridade do catálogo — inclusive **todo recurso gravável também é legível
+    pelo mesmo módulo**, que pega a tela quebrada antes de ela existir.
+  - `usuarios.test.js` (38): o cenário do `.env` antigo com a aba **vazia** (entra
+    e recebe todos), hash × legado em claro, a **trava local** (o usuário da aba
+    **não** entra na máquina com `USUARIOS_JSON`), `listar()` sem vazar hash,
+    senha em branco na edição mantendo a atual, e o **ciclo fechado** da
+    exportação: exporta → carrega na variável → autentica na "outra máquina".
+  - `auth.middleware.test.js` (21): as duas razões de recusa, `PUT`/`PATCH`/`DELETE`
+    seguindo o `POST`, o recurso resolvido por função (`lanc.categorias` grava
+    subcategoria mas **não** item), e escrita sem `req.user` não vazando acesso.
+- `node --check` OK em **todo** `backend/src`.
+- `vite build` OK — **1282 módulos** (1280 + `navegacao.js` + `Usuarios.jsx`).
+- **NÃO exercitado:** nenhuma tela foi aberta; a aba `USUARIOS` **não** foi criada
+  na planilha (ao contrário da `CATEGORIA`, nenhum boot foi feito nesta frente); e
+  o login real com usuário da aba não foi testado contra o Google.
+
+### Pendências desta frente
+
+- **Teste manual, na ordem — o primeiro é o que não pode falhar:**
+  1. 🔴 **Subir com a aba `USUARIOS` vazia e o `.env` atual** e confirmar que o
+     admin entra e vê **tudo**. É o cenário de toda instalação existente.
+  2. Criar um usuário "só consulta" com **apenas** Dash Custos e conferir que o
+     menu dele tem **uma** seção com **um** item, e que digitar `/custos` na URL o
+     devolve para o dashboard.
+  3. Conferir que esse usuário **não** vê a tela de Usuários nem a si mesmo.
+  4. Criar um "pode lançar" com só dashboards e confirmar que ele **não grava**
+     (a tela avisa, e a API recusa com `SEM_MODULO`).
+  5. **Exportar** o `.env`, colar numa segunda instalação e confirmar que **só** o
+     usuário exportado entra lá — e que o admin do `.env` daquela máquina continua
+     entrando.
+  6. Conferir que a senha **não** aparece em lugar nenhum: nem na planilha, nem na
+     resposta da API, nem no arquivo exportado.
+- 🔴 **Trocar a senha do admin.** Ela é curta (os dois documentos já apontavam) e
+  foi exposta em texto durante a sessão de desenvolvimento. A tela nova facilita a
+  troca. O valor **não** é registrado neste documento, que é versionado — o
+  projeto já perdeu uma chave assim no achado de 25/07.
+- **Fase 2 (Validação de notas)** segue não iniciada; o módulo dela já está
+  reservado. As decisões 4 e 5 dos documentos continuam abertas (desvalidar guarda
+  histórico? notas sem número entram?).
+- **Isolamento de dado por submódulo** fica fora por decisão: "basta esconder as
+  telas". Se a exigência mudar, são endpoints novos e recortados.
+
+---
+
+## Versão 1.9 — Fase 2: **Validação de notas**
+
+> **Não publicada.** Versões em **1.9.0**. Com esta frente, as **três** da 1.9
+> estão implementadas (ordem executada: 1 → 3 → 2) e validadas manualmente pelo
+> gestor.
+
+### Decisões fechadas antes de escrever código
+
+| # | Decisão | Resposta |
+|---|---|---|
+| 4 | Desmarcar o visto guarda histórico? | **Não.** A linha é apagada. Registrado o que se perde: não há como responder "quem tirou o visto e quando". Se a pergunta aparecer, a mudança é uma aba de histórico nova — não mexer nesta. |
+| 5 | Lançamentos **sem nº de nota** entram? | **Sim**, agrupados por `fornecedor + data`. Deixá-los fora faria uma parte dos custos nunca passar pela conferência, que é o oposto do objetivo. |
+| 6 | Validar exige admin? | **Sim** (fechada na Fase 3). O visto é escrita. |
+
+Também ficou registrado, da exportação do `.env`: ela **continua sendo só a linha
+`USUARIOS_JSON`**. O gestor levantou devolver o `.env` pronto, e a razão de não
+fazer não é o token — é que um `.env` que funcione precisa de
+`GOOGLE_CREDENTIALS_JSON` (a **chave privada** da Service Account) e de
+`JWT_SECRET` (quem o tem **forja token de admin**). Servi-los ao navegador os
+colocaria num arquivo que trafega — o caminho exato do achado de 25/07. Mantido
+como está, por decisão do gestor depois de ver o trade-off.
+
+### O espelho de regra que foi aceito de propósito
+
+A identidade da nota (`chaveNota`) já existia em `frontend/src/utils/notas.js`
+desde a 1.5.1. Esta frente a **duplicou** no servidor
+(`backend/src/utils/nota-chave.js`), e espelho de regra é dívida — o projeto já
+paga uma em `recorrencia.js`.
+
+**Foi inevitável, e o motivo importa:** ao gravar o visto, o total e a contagem de
+linhas da nota precisam ser calculados por **quem grava**. Se o navegador os
+enviasse, um cliente com dado velho registraria números errados e a detecção de
+"alterada após a validação" passaria a **mentir** — exatamente o que esses dois
+campos existem para impedir. Então o backend agrupa (autoritativo) e o frontend
+só exibe; a cópia do frontend segue servindo as dialogs dos dashboards.
+
+> Consequência registrada nos **dois** arquivos, com aviso cruzado: a regra tem
+> de ser idêntica, **inclusive o placeholder `—`** que o frontend põe no lugar de
+> campo vazio (`normalizarLinhas`) antes de montar a chave. Divergir faria a mesma
+> nota ter duas identidades e o visto "desaparecer" sem erro na tela. Há teste
+> travando os dois formatos.
+
+### Modelo de dados — uma linha por nota validada
+
+```
+NOTAS_VALIDACAO: | UUID | CHAVE_NOTA | FORNECEDOR | NUM_NOTA | DATA_NOTA
+                 | VALIDADO_POR | VALIDADO_EM | TOTAL_NA_VALIDACAO | LINHAS_NA_VALIDACAO |
+```
+
+Escolhida a **opção B** do documento de definição. A alternativa (uma coluna
+`VALIDADA` em `CUSTOS`) custaria **N células por nota** — uma por item — e
+alargaria a aba mais pesada do sistema, escrevendo na mesma faixa dos dados
+fiscais. Aqui é **1 linha por nota**, e sobra espaço para guardar quem validou e
+quando.
+
+**`TOTAL_NA_VALIDACAO` e `LINHAS_NA_VALIDACAO` são o coração da frente.** Uma nota
+conferida hoje pode ser editada amanhã: valor corrigido, item excluído, linha nova
+no mesmo número. Guardando o total e a contagem **do momento do visto**, a tela
+compara com o estado atual e mostra três situações:
+
+| Situação | Quando |
+|---|---|
+| **pendente** | sem visto |
+| **validada** | com visto, e total **e** contagem batem — mostra quem e quando |
+| **⚠ alterada** | com visto, mas a nota mudou depois dele |
+
+Sem esses dois campos o controle **envelhece em silêncio**, e um controle que
+mente é pior que nenhum.
+
+**Dois cuidados no comparador:**
+
+- **Tolerância de um décimo de centavo** (`0.005`) no total. Comparar float por
+  igualdade exata marcaria notas como alteradas por ruído de arredondamento, e um
+  alerta que dispara sozinho é tão ruim quanto um que não dispara. Teste nos dois
+  lados do limite: `100.001` **não** alerta, `100.01` alerta.
+- **Revalidar atualiza o registro** em vez de duplicá-lo. É assim que alguém diz
+  "olhei de novo, agora está certo" e tira o alerta. Sem isso, uma nota corrigida
+  ficaria marcada como alterada **para sempre**.
+
+**Limite honesto da detecção, registrado:** ela compara total e número de linhas,
+não o conteúdo item a item. Trocar `100 + 200` por `150 + 150` mantendo as duas
+linhas passa como "validada". Há teste cobrindo esse caso — não para celebrá-lo,
+mas para que a limitação esteja escrita e ninguém a descubra num fechamento.
+
+### A tela
+
+Mestre-detalhe: as notas em cima, e clicar numa abre os **lançamentos dela**
+embaixo. Os filtros são **os mesmos de Custos** (Mês/Ano multi, Dia, Categoria,
+Subcategoria multi, Fornecedor, Tag com `(sem tag)`, Nº Nota, Item), mais
+**Validada: não / sim / alteradas**. Validação **em lote** pela seleção por
+checkbox, com "selecionar todas do recorte" — conferir 30 notas uma a uma no
+fechamento não se sustentaria.
+
+> **Semântica do filtro, que vale saber:** uma nota agrupa lançamentos que podem
+> ter categorias, subcategorias e itens diferentes. Então "categoria = CMV"
+> significa **notas que têm alguma linha em CMV** — e o detalhe segue mostrando a
+> nota **inteira**, não só as linhas que casaram, porque conferir meia nota contra
+> o papel não serve para nada.
+
+**A tela não edita custo**, por decisão: duplicaria a tela de Custos. Cada nota
+tem um **"ver em Custos"** que cai já filtrado nela — e para isso a tela de Custos
+passou a aceitar `?nota=`, no mesmo padrão de `mes`/`dia`/`item` que o calendário
+de Recorrentes já usava. (Sem esse acréscimo o link existiria e não filtraria
+nada.) É um `Link` do router, não um `<a href>`: um href recarregaria o app
+inteiro e refaria todas as chamadas da sessão.
+
+**O visto não é anônimo**, e `VALIDADO_POR` **não vem do corpo da requisição**:
+sai do token (`req.user.email`). Senão quem chamasse a API poderia atribuir o
+visto a outra pessoa.
+
+### O módulo reservado se pagou
+
+A Fase 3 reservou `notas.validacao` no catálogo **antes de a tela existir**. Esta
+frente só **tirou a marca de `reservado`** — nenhum usuário já cadastrado precisou
+ser reeditado para ganhar o módulo, e a lista de permissões não teve retrabalho.
+É o custo que o documento de definição previa para inverter a ordem das fases, e
+ele foi evitado de propósito.
+
+### Changelog técnico — 1.9 Fase 2 (por arquivo)
+
+**Backend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/utils/nota-chave.js` | **Novo** — `chaveNota` (linha crua da planilha) e `PLACEHOLDER`, com o aviso cruzado do espelho. |
+| `src/services/notas.js` | **Novo** — `agrupar` (colapsa lançamentos em notas, inclusive as sem número), `listar` (cruza com a aba e classifica nas três situações), `validar` (recalcula total/linhas **aqui**, lote numa escrita, revalidação atualizando) e `invalidar` (apaga, sem histórico). |
+| `src/routes/notas.js` | **Novo** — `GET /`, `POST /validar`, `POST /invalidar`. `por` sai do token. |
+| `src/services/sheets.js` | Aba `NOTAS_VALIDACAO` em `TABS`. |
+| `src/utils/modulos.js` | `notas.validacao` deixou de ser `reservado`. |
+| `src/app.js` | Monta `/api/notas` com o recurso `notas`. |
+| `test/notas.test.js` | **Novo** — 34 asserções. |
+| `test/modulos.test.js` | O bloco do módulo de notas passou a afirmar que ele **não** é mais reservado, e que quem valida **não grava custo**. |
+
+**Frontend**
+
+| Arquivo | O que mudou |
+|---|---|
+| `src/pages/Notas.jsx` | **Novo** — a tela mestre-detalhe, os 9 filtros, o lote, as três situações com explicação no `title`, e o detalhe com total da nota. |
+| `src/api/resources.js` | `notasApi` (listar/validar/invalidar). |
+| `src/utils/notas.js` | Aviso do espelho no `chaveNota`, apontando para o arquivo do backend. |
+| `src/pages/Custos.jsx` | Passou a aceitar `?nota=` na URL, para o "ver em Custos" cair filtrado. |
+| `src/utils/navegacao.js`, `src/App.jsx` | Seção "Notas" (✅) e rota `/notas`. |
+
+### Validação
+
+- **192/192** em `npm test --prefix backend` (eram 158; **+34**).
+  - A chave da nota nos **dois** formatos, incluindo o placeholder `—`.
+  - Agrupamento: linhas colapsando, notas sem número agrupando por fornecedor +
+    data, datas diferentes **não** colapsando, e **reconciliação** (somar as notas
+    reproduz a soma dos lançamentos, e as linhas todas são contadas).
+  - As três situações, com os **três** caminhos para "alterada" (valor corrigido,
+    linha excluída, linha nova), os dois lados da tolerância de centavo, e a
+    revalidação limpando o alerta.
+  - `validar`: total e contagem **recalculados no servidor** mesmo quando o cliente
+    manda números (teste passa `total: 99999` e confere que gravou o real), lote
+    numa escrita só, chave repetida não duplicando, e chave inexistente reportada
+    em vez de gravada.
+  - `invalidar`: apaga, em lote, e desmarcar o que não estava marcado não é erro.
+- `node --check` OK em todo `backend/src`; `vite build` OK — **1283 módulos**.
+- **NÃO exercitado:** nenhuma tela aberta; a aba `NOTAS_VALIDACAO` **não** foi
+  criada na planilha (nenhum boot foi feito nesta frente).
+
+### Pendências desta frente
+
+- **Teste manual:**
+  1. Abrir a tela e conferir que as notas aparecem agrupadas — e que **lançamentos
+     sem nº** aparecem como nota, com o fornecedor e a data.
+  2. Validar uma nota e conferir **na planilha** que foi gravada **uma** linha, com
+     seu e-mail em `VALIDADO_POR`.
+  3. 🔴 **Editar o valor de um item dessa nota em Custos** e voltar: ela tem de
+     aparecer como **⚠ mudou após o visto**, e o `title` deve mostrar o total
+     antigo. É o teste que prova que o controle não mente.
+  4. **Revalidar** e conferir que o alerta sai e a planilha segue com **uma** linha.
+  5. Validar **em lote** (selecionar todas do recorte) e conferir a contagem.
+  6. **Remover o visto** e conferir que a linha **desaparece** da planilha
+     (decisão 4).
+  7. O **"ver em Custos"** deve cair já filtrado pelo número da nota.
+  8. Com um usuário de **perfil leitura** que tenha o módulo: a tela abre, mas sem
+     checkbox nem botões de validar.
+- **Linhas de validação órfãs** (achado em 19/10, ao montar o roteiro de teste).
+  A identidade da nota inclui o **nº** e a **data**. Editar um desses dois campos
+  num lançamento já validado faz dele uma nota **diferente**: a nova aparece como
+  pendente (correto) e o visto antigo fica **órfão** — some da tela, porque
+  `listar()` só percorre notas derivadas de CUSTOS, mas a linha **permanece** na
+  aba. Nada fica errado nos números e nenhuma nota é marcada como validada
+  indevidamente; o custo é acúmulo invisível de linhas e de células. Editar
+  **valor, quantidade ou item** não tem esse efeito (a identidade não muda) — é o
+  caso comum. Conserto previsto: varrer as linhas sem nota correspondente na
+  próxima validação. Não feito nesta versão.
+- **Três abas novas na planilha** ao todo na 1.9 (`CATEGORIA`, `USUARIOS`,
+  `NOTAS_VALIDACAO`). Só a primeira existe hoje; as outras duas são criadas no
+  próximo boot. Cada aba consome células da cota de 10M — o medidor em
+  Configurações segue sendo a forma de acompanhar.
+- **Bump de versão e publicação** das três fases — a decisão de comunicação segue
+  aberta (uma 1.9.0 com tudo, ou 1.9.0/1.9.1/1.9.2).

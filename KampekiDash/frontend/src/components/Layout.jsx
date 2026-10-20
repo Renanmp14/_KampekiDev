@@ -3,58 +3,18 @@ import { NavLink, useNavigate, Outlet } from 'react-router-dom';
 import { clearToken, clearCredentials } from '../api/client.js';
 import Logo from './Logo.jsx';
 import ZoomControl from './ZoomControl.jsx';
+import { secoesVisiveis } from '../utils/navegacao.js';
 
-const lancamentos = [
-  { to: '/custos', label: 'Custos' },
-  { to: '/folha', label: 'Folha' },
-  { to: '/fornecedor', label: 'Fornecedor' },
-  { to: '/tag', label: 'Tag' },
-  { to: '/itens', label: 'Itens' },
-];
-
-const dashboards = [
-  { to: '/dash/custos', label: 'Dash Custos' },
-  { to: '/dash/folha', label: 'Dash Folha' },
-  { to: '/dash/periodo', label: 'Análise por Período' },
-  { to: '/dash/avancado', label: 'Visões avançadas' },
-];
-
-// Caixa (dinheiro físico) — módulo desacoplado dos lançamentos de custo/folha,
-// por isso ganha seção própria em vez de entrar em "Lançamentos".
-const caixa = [
-  { to: '/caixa', label: 'Caixa' },
-];
-
-// Recorrentes tem tela própria (calendário) e regra própria de lançamento, então
-// ganha seção em vez de virar mais um item de "Lançamentos" — mesmo precedente do
-// Caixa.
-const recorrentes = [
-  { to: '/recorrentes', label: 'Recorrentes' },
-];
-
-const saidas = [
-  { to: '/saida', label: 'Saída (Backup mensal)' },
-];
-
-const sistema = [
-  { to: '/configuracoes', label: 'Configurações' },
-];
-
-// Seções da navegação. O ícone e o título compõem o cabeçalho destacado de cada
-// grupo (ver .nav-section no styles.css) — a hierarquia fica legível de relance,
-// em vez de quatro listas visualmente iguais.
-const secoes = [
-  { titulo: 'Dashboards', icone: '📊', itens: dashboards },
-  { titulo: 'Lançamentos', icone: '✏️', itens: lancamentos },
-  { titulo: 'Recorrentes', icone: '🗓', itens: recorrentes },
-  { titulo: 'Caixa', icone: '💵', itens: caixa },
-  { titulo: 'Backup', icone: '💾', itens: saidas },
-  { titulo: 'Sistema', icone: '⚙️', itens: sistema },
-];
+// v1.9: as seções da navegação saíram deste arquivo para utils/navegacao.js, de
+// onde o App.jsx também as lê — o mesmo mapa rota↔módulo serve o menu e as
+// rotas, então um item escondido no menu nunca fica com a rota liberada (nem o
+// contrário). `secoesVisiveis()` já devolve só o que a sessão pode abrir, e
+// seção que fica sem nenhum item NÃO aparece.
 
 export default function Layout() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const secoes = secoesVisiveis();
 
   function sair() {
     clearToken();

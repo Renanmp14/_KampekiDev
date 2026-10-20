@@ -15,18 +15,14 @@ export function groupSum(rows, keyFn, valFn) {
 }
 
 // Agrupamento macro das categorias de Custos (CMV / Despesas / Folha / Outros).
-// "Outros" recolhe o que está fora dos três grupos — inclusive custos SEM
-// categoria (itens "a classificar") —, o que mantém o Total honesto.
-export const GRUPOS = [
-  { key: 'CMV', cats: ['CMV'] },
-  { key: 'Despesas', cats: ['DESPESA ADMINISTRATIVA', 'DISTRIBUIÇÃO DE LUCRO'] },
-  { key: 'Folha', cats: ['FOLHA CANOAS', 'FOLHA POA', 'FOLHA TELE'] },
-];
-export function grupoDe(categoria) {
-  const c = String(categoria || '').trim().toUpperCase();
-  for (const g of GRUPOS) if (g.cats.includes(c)) return g.key;
-  return 'Outros';
-}
+// "Outros" recolhe o que está fora dos grupos — inclusive custos SEM categoria
+// (itens "a classificar") —, o que mantém o Total honesto.
+//
+// A partir da v1.9 o grupo é ATRIBUTO DA CATEGORIA (campo GRUPO da aba
+// CATEGORIA), não uma lista fixa aqui: era essa lista que fazia toda categoria
+// nova cair em "Outros" nos gráficos. Reexportado de utils/categorias.js para os
+// chamadores (DashPeriodo.jsx, drillPeriodo.js) não mudarem.
+export { grupoDe, GRUPOS_CATEGORIA as GRUPOS, gruposAtivos } from './categorias.js';
 
 // Compara duas agregações por chave e calcula variação absoluta e percentual.
 // `deltaPct` vem null quando a chave só existe em B ("novo").

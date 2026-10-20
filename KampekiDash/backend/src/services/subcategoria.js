@@ -8,9 +8,10 @@ import {
   updateCellsByUuid, getCellValue, setCellValue,
 } from './sheets.js';
 import { newUuid } from '../utils/uuid.js';
+import { sincronizar as sincronizarCategorias } from './categoria.js';
 import {
-  categoriaMap, categoriasFixas, listarSubcategorias as listarCombinadas,
-  setSubcategoriasDinamicas, exigeTag,
+  categoriaMap, listarSubcategorias as listarCombinadas,
+  setSubcategoriasDinamicas, exigeTag, nomesCategorias,
 } from '../utils/switch-categoria.js';
 
 const TAB = 'SUBCATEGORIA';
@@ -85,9 +86,13 @@ export async function listar() {
   return listarCombinadas();
 }
 
-// Categorias disponíveis para associar a uma subcategoria (não são criáveis).
+// Categorias disponíveis para associar a uma subcategoria. A partir da v1.9 vêm
+// do catálogo da aba CATEGORIA (antes era a lista fixa `categoriasFixas`, o que
+// tornava impossível pendurar uma subcategoria numa categoria nova). Só as
+// ATIVAS: desativar uma categoria tira-a dos cadastros novos sem mexer no
+// histórico.
 export function categorias() {
-  return categoriasFixas;
+  return nomesCategorias();
 }
 
 /**
@@ -160,7 +165,9 @@ async function aplicarCascata(subAtual, alvoSub, alvoCat) {
   const cu = montarUpdates(custos);
   if (it.ups.length) await updateCellsByUuid('ITENS', it.ups);
   if (cu.ups.length) await updateCellsByUuid('CUSTOS', cu.ups);
-  if (it.n)
+  // Retorna SEMPRE: até a 1.8.3 havia aqui um `if (it.n)` sem corpo, que tornava
+  // este return condicional — sem nenhum ITEM na subcategoria a função devolvia
+  // `undefined` e tanto editar() quanto remover() estouravam ao desestruturar.
   return { itens: it.n, custos: cu.n };
 }
 
@@ -174,7 +181,10 @@ export async function criar({ SUB_CATEGORIA, CATEGORIA }) {
   const cat = norm(CATEGORIA);
   if (!sub) throw new Error('Subcategoria é obrigatória');
   if (!cat) throw new Error('Categoria é obrigatória');
-  if (!categoriasFixas.includes(cat)) throw new Error(`Categoria inválida: ${cat}`);
+  // Relê o catálogo antes de validar: uma categoria criada em OUTRA máquina
+  // seria recusada aqui se valesse só o catálogo carregado no boot.
+  await sincronizarCategorias();
+  if (!nomesCategorias().includes(cat)) throw new Error(`Categoria inválida: ${cat}`);
 
   const existentes = await getObjects(TAB).catch(() => []);
   if (existentes.some((o) => norm(o.SUB_CATEGORIA) === sub)) {
@@ -199,7 +209,8 @@ export async function editar({ SUB_CATEGORIA, NOVO_NOME, NOVA_CATEGORIA }) {
   if (!atual) throw new Error('Subcategoria atual é obrigatória');
   if (!novo) throw new Error('Novo nome é obrigatório');
   if (!novaCat) throw new Error('Categoria é obrigatória');
-  if (!categoriasFixas.includes(novaCat)) throw new Error(`Categoria inválida: ${novaCat}`);
+  await sincronizarCategorias();
+  if (!nomesCategorias().includes(novaCat)) throw new Error(`Categoria inválida: ${novaCat}`);
 
   const existentes = await getObjects(TAB).catch(() => []);
   const alvo = existentes.find((o) => norm(o.SUB_CATEGORIA) === atual);
