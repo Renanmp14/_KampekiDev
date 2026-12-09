@@ -8,6 +8,7 @@ import PeriodFilter from '../../components/PeriodFilter.jsx';
 import SearchableSelect from '../../components/SearchableSelect.jsx';
 import FornecedorFiltro from '../../components/FornecedorFiltro.jsx';
 import CruzamentoMesModal from '../../components/CruzamentoMesModal.jsx';
+import NotasFiltroModal from '../../components/NotasFiltroModal.jsx';
 import { exportarRelatorioFolha } from '../../utils/exportPdf.js';
 import { brl, pct, brlCompact } from '../../utils/format.js';
 import {
@@ -20,6 +21,37 @@ import {
 // Paleta de gráficos derivada do brand Kampeki (teal à frente p/ a Folha).
 const COLORS = ['#4f868f', '#ff8b7c', '#bfcb7f', '#d7c4b6', '#e6e6e6', '#9c6b6b', '#7fb8a4'];
 
+// Rótulos do cruzamento. Ficam no módulo (e não dentro do useMemo) porque o
+// drill "ver notas" precisa recortar a base com EXATAMENTE a mesma regra que
+// montou a célula — senão a dialog mostraria um total diferente da tabela.
+const SEM_TAG = '(sem tag)';
+const SEM_CAT = '(sem categoria)';
+const catOf = (r) => String(r.CATEGORIA || '').trim() || SEM_CAT;
+const tagOf = (r) => String(r.TAG || '').trim() || SEM_TAG;
+
+/**
+ * Lançamento de folha no formato que as dialogs de nota consomem (o formato de
+ * CUSTOS). A folha que nasce de custo traz a nota de origem; a MANUAL da aba
+ * FOLHA não tem nota nenhuma — entra como "(sem nota)" em vez de ficar de fora,
+ * para o total da dialog fechar com a célula clicada.
+ */
+function paraLinhaNota(r) {
+  const manual = r._origem !== 'custo';
+  return {
+    UUID: r.UUID,
+    ITEM: r.ITEM || r.ITEM_FOLHA || '—',
+    DATA_NOTA: r.DATA_NOTA || '',
+    NUM_NOTA: manual ? '(sem nota)' : (r.NUM_NOTA || ''),
+    FORNECEDOR: r.FORNECEDOR || '',
+    SUB_CATEGORIA: r.SUB_CATEGORIA || '',
+    CHAVE_NFE: r.CHAVE_NFE || '',
+    QTD: r.QTD,
+    VALOR_UNIT: r.VALOR_UNIT,
+    // VALOR já é o VALOR_TOTAL do custo de origem (ver custoParaFolha no back).
+    VALOR_TOTAL: toNum(r.VALOR),
+  };
+}
+
 export default function DashFolha() {
   const [folha, setFolha] = useState([]);
   const [tags, setTags] = useState([]);
@@ -31,6 +63,8 @@ export default function DashFolha() {
   const [fFornecedores, setFFornecedores] = useState([]);
   const [selMes, setSelMes] = useState(''); // mês selecionado na evolução (filtro global)
   const [showCruzMes, setShowCruzMes] = useState(false); // modal do cruzamento por mês
+  // Drill de notas do cruzamento: { tag, cat } (cat null = linha inteira da tag).
+  const [notasCruz, setNotasCruz] = useState(null);
   // Flag global: quando ligada, descarta a folha SEM tag de TODAS as visões.
   const [ocultarSemTag, setOcultarSemTag] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -140,10 +174,9 @@ export default function DashFolha() {
 
   // Cruzamento Tag (linha) × Categoria (coluna) — respeita o filtro de tags/mês.
   const cruzamento = useMemo(() => {
-    const catOf = (r) => String(r.CATEGORIA || '').trim() || '(sem categoria)';
-    // Lançamentos de folha sem tag entram como linha "(sem tag)" para o subtotal
-    // continuar honesto (a folha sem tag ainda soma na categoria).
-    const tagOf = (r) => String(r.TAG || '').trim() || '(sem tag)';
+    // `catOf`/`tagOf` vêm do módulo: lançamento de folha sem tag entra como linha
+    // "(sem tag)" para o subtotal continuar honesto (a folha sem tag ainda soma
+    // na categoria), e o drill de notas reusa as MESMAS funções.
     // Lista as tags cadastradas (mais as presentes nos dados). Quando há filtro de
     // tags, restringe às escolhidas.
     let tagsList = [...new Set([...tags.map((t) => t.TAG), ...baseMes.map(tagOf)])]
@@ -168,6 +201,17 @@ export default function DashFolha() {
       tagsList, colsList, cell, colTotais, grand,
     };
   }, [baseMes, tags, fTags]);
+
+  // Lançamentos por trás de uma LINHA (tag) ou de uma CÉLULA (tag × categoria)
+  // do cruzamento. Sai do `baseMes`, que já é o recorte da tela (período, mês,
+  // tags e fornecedor) — é isso que faz a dialog mostrar "as notas com o filtro
+  // aplicado", e o total dela fechar com o número clicado.
+  const notasCruzLinhas = useMemo(() => {
+    if (!notasCruz) return [];
+    return baseMes
+      .filter((r) => tagOf(r) === notasCruz.tag && (!notasCruz.cat || catOf(r) === notasCruz.cat))
+      .map(paraLinhaNota);
+  }, [baseMes, notasCruz]);
 
   // Rótulos reusados no PDF e no modal.
   const periodoLabel = selMes
@@ -413,7 +457,10 @@ export default function DashFolha() {
 
       <div className="card">
         <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <h3 className="card-title" style={{ margin: 0 }}>Cruzamento Tag × Categoria</h3>
+          <h3 className="card-title" style={{ margin: 0 }}>
+            Cruzamento Tag × Categoria
+            <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}> (clique na tag ou no valor para ver as notas)</span>
+          </h3>
           <button
             className="btn btn-sm btn-ghost"
             title="Ver quebrado por mês do período"
@@ -438,10 +485,27 @@ export default function DashFolha() {
                 );
                 return (
                   <tr key={tg}>
-                    <td>{tg}</td>
+                    <td
+                      style={{ cursor: linhaTotal ? 'pointer' : 'default' }}
+                      onClick={() => linhaTotal && setNotasCruz({ tag: tg, cat: null })}
+                      title={linhaTotal ? `Ver as notas de ${tg} no recorte atual` : undefined}
+                    >
+                      {tg}{linhaTotal ? <span className="muted"> 📄</span> : null}
+                    </td>
                     {cruzamento.colsList.map((cat) => {
                       const v = cruzamento.cell[`${tg}|||${cat}`] || 0;
-                      return <td key={cat} className="num">{brl(v)}</td>;
+                      // Célula zerada não abre nada: não há nota por trás dela.
+                      return (
+                        <td
+                          key={cat}
+                          className="num"
+                          style={{ cursor: v ? 'pointer' : 'default' }}
+                          onClick={() => v && setNotasCruz({ tag: tg, cat })}
+                          title={v ? `Ver as notas de ${tg} × ${cat}` : undefined}
+                        >
+                          {brl(v)}
+                        </td>
+                      );
                     })}
                     <td className="num"><strong>{brl(linhaTotal)}</strong></td>
                   </tr>
@@ -465,6 +529,20 @@ export default function DashFolha() {
           </table>
         </div>
       </div>
+
+      {notasCruz && (
+        <NotasFiltroModal
+          custos={notasCruzLinhas}
+          titulo={`Notas — ${notasCruz.tag}${notasCruz.cat ? ` × ${notasCruz.cat}` : ''}`}
+          periodoLabel={periodoLabel}
+          filtrosLabel={[
+            filtrosLabel,
+            `Tag: ${notasCruz.tag}`,
+            notasCruz.cat ? `Categoria: ${notasCruz.cat}` : null,
+          ].filter(Boolean).join(' · ')}
+          onClose={() => setNotasCruz(null)}
+        />
+      )}
 
       {showCruzMes && (
         <CruzamentoMesModal

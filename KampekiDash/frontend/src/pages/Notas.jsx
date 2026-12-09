@@ -5,6 +5,7 @@ import { podeEscrever } from '../api/client.js';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { brl, mesAnoKey } from '../utils/format.js';
 import { carregarCategorias, classeBadge } from '../utils/categorias.js';
+import { useTelaEstreita } from '../utils/useMediaQuery.js';
 
 // Validação de notas (v1.9 Fase 2).
 //
@@ -20,6 +21,12 @@ import { carregarCategorias, classeBadge } from '../utils/categorias.js';
 // papel não serve para nada.
 
 const SEM_TAG = '(sem tag)';
+
+// Teto da lista SEM filtro (v1.9.1). A base inteira são milhares de notas e a
+// tela abria pesada para, na prática, conferir as últimas. Com QUALQUER filtro
+// aplicado o teto sai: o recorte é intencional e tem de vir completo, senão
+// "validar todas as do recorte" marcaria só as 100 primeiras.
+const LIMITE_SEM_FILTRO = 100;
 const norm = (s) => String(s || '').trim().toUpperCase();
 
 const dataMs = (br) => {
@@ -30,6 +37,8 @@ const dataMs = (br) => {
 export default function Notas() {
   // O visto é escrita, logo exige perfil admin (decisão registrada na 1.9).
   const escrever = podeEscrever();
+  // ≤520px: a tabela de 8 colunas vira lista de cartões (padrão de Recorrentes).
+  const estreita = useTelaEstreita();
   const [notas, setNotas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState('');
@@ -152,14 +161,23 @@ export default function Notas() {
     setFTag(''); setFNumNota(''); setFItem(''); setFSituacao('');
   }
 
+  // O que vai para a tela. Sem filtro, só as 100 mais recentes (`filtradas` já
+  // vem ordenada por data desc).
+  const visiveis = useMemo(
+    () => (temFiltro ? filtradas : filtradas.slice(0, LIMITE_SEM_FILTRO)),
+    [filtradas, temFiltro],
+  );
+
   const marcada = (chave) => selecionadas.includes(chave);
   const alternar = (chave) => setSelecionadas(
     (s) => (s.includes(chave) ? s.filter((x) => x !== chave) : [...s, chave]),
   );
-  const todasMarcadas = filtradas.length > 0 && filtradas.every((n) => marcada(n.chave));
+  // A seleção em massa só alcança o que está À VISTA — marcar notas que a tela
+  // não mostrou e sair validando em lote seria o pior tipo de surpresa.
+  const todasMarcadas = visiveis.length > 0 && visiveis.every((n) => marcada(n.chave));
 
   function alternarTodas() {
-    setSelecionadas(todasMarcadas ? [] : filtradas.map((n) => n.chave));
+    setSelecionadas(todasMarcadas ? [] : visiveis.map((n) => n.chave));
   }
 
   async function aplicar(acao) {
@@ -186,7 +204,7 @@ export default function Notas() {
     }
   }
 
-  const notaAberta = filtradas.find((n) => n.chave === aberta);
+  const notaAberta = visiveis.find((n) => n.chave === aberta);
 
   return (
     <div>
@@ -331,7 +349,17 @@ export default function Notas() {
         <b>{filtradas.length}</b> nota(s) no recorte · <b>{resumo.pendentes}</b> pendente(s)
         {resumo.alteradas > 0 && <> · <b>{resumo.alteradas}</b> alterada(s) após o visto</>}
         {' '}· <b>{brl(resumo.total)}</b>
+        {visiveis.length < filtradas.length && (
+          <> · exibindo as <b>{visiveis.length}</b> mais recentes</>
+        )}
       </p>
+
+      {visiveis.length < filtradas.length && (
+        <p className="rec-hint" style={{ marginTop: 0 }}>
+          Sem filtro, a tela mostra as <b>{LIMITE_SEM_FILTRO}</b> notas mais recentes.
+          Aplique qualquer filtro para ver <b>todas</b> as notas do recorte, sem limite.
+        </p>
+      )}
 
       {escrever && selecionadas.length > 0 && (
         <div className="rec-aviso-ok" style={{ marginBottom: 12 }}>
@@ -350,7 +378,62 @@ export default function Notas() {
         </div>
       )}
 
-      {loading ? <div className="empty">Carregando…</div> : (
+      {loading ? <div className="empty">Carregando…</div> : estreita ? (
+        /* Telefone: 8 colunas não cabem em 390px — a lista vira cartões, com o
+           detalhe da nota expandindo dentro do próprio cartão. Mesmo padrão das
+           recorrências (ver .rec-cards). */
+        <div className="nota-cards">
+          {escrever && visiveis.length > 0 && (
+            <button className="btn btn-sm btn-ghost" onClick={alternarTodas}>
+              {todasMarcadas ? 'Limpar seleção' : `Selecionar as ${visiveis.length} exibidas`}
+            </button>
+          )}
+          {visiveis.map((n) => (
+            <div
+              key={n.chave}
+              className={`nota-card${n.situacao === 'alterada' ? ' nota-card-alerta' : ''}`}
+            >
+              <div className="nota-card-topo">
+                <div style={{ minWidth: 0 }}>
+                  <strong className="nota-card-num">Nota {n.numNota}</strong>
+                  <div className="nota-card-forn">{n.fornecedor}</div>
+                </div>
+                <Situacao nota={n} />
+              </div>
+              <div className="nota-card-destaque">
+                <span className="nota-card-valor">{brl(n.total)}</span>
+                <span className="muted">{n.dataNota} · {n.linhas.length} item(ns)</span>
+              </div>
+              <div className="nota-card-acoes">
+                {escrever && (
+                  <label className="nota-card-check">
+                    <input
+                      type="checkbox"
+                      checked={marcada(n.chave)}
+                      onChange={() => alternar(n.chave)}
+                    />
+                    Selecionar
+                  </label>
+                )}
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setAberta(aberta === n.chave ? '' : n.chave)}
+                >
+                  {aberta === n.chave ? '▾ Ocultar itens' : '▸ Ver itens'}
+                </button>
+              </div>
+              {aberta === n.chave && <Detalhe nota={n} estreita />}
+            </div>
+          ))}
+          {visiveis.length === 0 && (
+            <div className="empty">
+              {notas.length === 0
+                ? 'Nenhum lançamento de custo para conferir.'
+                : 'Nenhuma nota neste recorte.'}
+            </div>
+          )}
+        </div>
+      ) : (
         <div className="table-wrap">
           <table>
             <thead>
@@ -361,7 +444,7 @@ export default function Notas() {
                       type="checkbox"
                       checked={todasMarcadas}
                       onChange={alternarTodas}
-                      title="Selecionar todas do recorte"
+                      title="Selecionar todas as notas exibidas"
                     />
                   </th>
                 )}
@@ -375,7 +458,7 @@ export default function Notas() {
               </tr>
             </thead>
             <tbody>
-              {filtradas.map((n) => (
+              {visiveis.map((n) => (
                 <React.Fragment key={n.chave}>
                   <tr
                     className={aberta === n.chave ? 'selected-row' : (n.situacao === 'alterada' ? 'alert-row' : '')}
@@ -405,7 +488,7 @@ export default function Notas() {
                   )}
                 </React.Fragment>
               ))}
-              {filtradas.length === 0 && (
+              {visiveis.length === 0 && (
                 <tr>
                   <td colSpan={escrever ? 8 : 7}>
                     <div className="empty">
@@ -449,7 +532,7 @@ function Situacao({ nota }) {
   return <span className="badge badge-cmv">pendente</span>;
 }
 
-function Detalhe({ nota }) {
+function Detalhe({ nota, estreita = false }) {
   // Link para a tela de Custos já filtrada pela nota — o mesmo recurso que o
   // calendário de Recorrentes usa. Conferir é aqui; corrigir é lá.
   const linkCustos = nota.numNota && nota.numNota !== '—'
@@ -468,6 +551,35 @@ function Detalhe({ nota }) {
           <Link className="btn btn-sm btn-ghost" to={linkCustos}>ver em Custos</Link>
         )}
       </div>
+      {estreita ? (
+        /* No telefone os itens viram blocos: 6 colunas numa tela de 390px
+           obrigariam a rolar na horizontal dentro de um card que já é estreito. */
+        <div className="nota-itens">
+          {nota.linhas.map((l) => (
+            <div className="nota-item" key={l.uuid}>
+              <div className="nota-item-nome">{l.item || '—'}</div>
+              <div className="nota-item-class">
+                {l.categoria
+                  ? <span className={classeBadge(l.categoria)}>{l.categoria}</span>
+                  : <span className="muted">sem categoria</span>}
+                <span className="muted">
+                  {l.subcategoria || '(a classificar)'}
+                </span>
+              </div>
+              <div className="nota-item-num">
+                <span className="muted">
+                  {l.qtd.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} × {brl(l.valorUnit)}
+                </span>
+                <strong>{brl(l.valorTotal)}</strong>
+              </div>
+            </div>
+          ))}
+          <div className="nota-item nota-item-total">
+            <span>Total da nota</span>
+            <strong>{brl(nota.total)}</strong>
+          </div>
+        </div>
+      ) : (
       <table>
         <thead>
           <tr>
@@ -500,6 +612,7 @@ function Detalhe({ nota }) {
           </tr>
         </tbody>
       </table>
+      )}
     </div>
   );
 }

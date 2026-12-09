@@ -651,6 +651,17 @@ export default function Custos() {
     [bulkSubcatsDaCategoria],
   );
 
+  // Edição em massa do ITEM (v1.9.1): busca entre TODOS os itens cadastrados —
+  // o objetivo é justamente juntar um lançamento que caiu no item errado com o
+  // item certo, que em geral está em outra categoria/subcategoria. Só vale item
+  // que JÁ EXISTE: criar item aqui, em massa, seria o caminho mais rápido para
+  // multiplicar duplicata, que é o problema que esta edição vem resolver.
+  const todosItemNomes = useMemo(() => itens.map((i) => i.DESCRICAO_ITEM), [itens]);
+  const bulkItemResolvido = useMemo(
+    () => itens.find((i) => norm(i.DESCRICAO_ITEM) === norm(bulkValor)) || null,
+    [itens, bulkValor],
+  );
+
   function abrirBulk() {
     setBulkCampo('TAG');
     setBulkValor('');
@@ -666,6 +677,9 @@ export default function Custos() {
     }
     if (bulkCampo === 'CLASSIFICACAO' && !bulkValor) {
       setBulkError('Selecione a subcategoria'); return;
+    }
+    if (bulkCampo === 'ITEM' && !bulkItemResolvido) {
+      setBulkError('Escolha um item já cadastrado (esta edição não cria item novo)'); return;
     }
     if (bulkCampo === 'VALOR_UNIT') {
       const v = toNum(bulkValor);
@@ -683,7 +697,10 @@ export default function Custos() {
     setBulkSaving(true);
     try {
       const uuids = [...selected];
-      const r = await custosApi.atualizarEmMassa({ uuids, campo: bulkCampo, valor: bulkValor });
+      // No ITEM vai a descrição do CADASTRO, não o texto digitado (o combo aceita
+      // digitação livre e o back casa por nome).
+      const valor = bulkCampo === 'ITEM' ? bulkItemResolvido.DESCRICAO_ITEM : bulkValor;
+      const r = await custosApi.atualizarEmMassa({ uuids, campo: bulkCampo, valor });
       // Linhas sem quantidade válida não têm total possível e são puladas pelo
       // backend — avisar é melhor do que fechar como se tudo tivesse ido.
       if (r?.ignorados?.length) {
@@ -1195,11 +1212,44 @@ export default function Custos() {
               <option value="TAG">Tag</option>
               <option value="FORNECEDOR">Fornecedor</option>
               <option value="CLASSIFICACAO">Categoria / Subcategoria</option>
+              <option value="ITEM">Item</option>
               <option value="VALOR_UNIT">Valor unitário</option>
               <option value="QTD">Quantidade</option>
             </select>
           </div>
-          {bulkCampo === 'CLASSIFICACAO' ? (
+          {bulkCampo === 'ITEM' ? (
+            <>
+              <div className="field">
+                <label>Novo item</label>
+                <SearchableSelect
+                  value={bulkValor}
+                  onChange={setBulkValor}
+                  options={todosItemNomes}
+                  placeholder="Buscar item cadastrado..."
+                  fixedMenu
+                />
+              </div>
+              {bulkItemResolvido ? (
+                <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+                  ✓ Item existente. Os {selected.size} lançamentos passam a ter
+                  subcategoria <strong>{bulkItemResolvido.SUB_CATEGORIA || '(a classificar)'}</strong> e
+                  categoria <strong>{bulkItemResolvido.CATEGORIA || '(sem categoria)'}</strong>,
+                  como no cadastro do item.
+                </p>
+              ) : (
+                <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+                  Escolha um item <strong>já cadastrado</strong> — esta edição não cria item novo.
+                  Use quando a importação gravou o mesmo produto com outro nome e os
+                  custos ficaram divididos em dois itens.
+                </p>
+              )}
+              <p className="muted" style={{ fontSize: 12 }}>
+                A <strong>tag</strong> de cada lançamento é preservada (ela é do lançamento,
+                não do item). O item antigo, se ficar sem nenhum lançamento e ainda estiver
+                “a classificar”, sai do cadastro automaticamente.
+              </p>
+            </>
+          ) : bulkCampo === 'CLASSIFICACAO' ? (
             <>
               <div className="field" style={{ marginBottom: 12 }}>
                 <label>Categoria</label>

@@ -15,7 +15,7 @@ import { exportarNotasFiltro } from '../utils/exportPdf.js';
  * plana seria ilegível.
  */
 export default function NotasFiltroModal({
-  custos, periodoLabel = null, filtrosLabel = null, onClose,
+  custos, periodoLabel = null, filtrosLabel = null, titulo = null, onClose,
 }) {
   const linhas = useMemo(() => normalizarLinhas(custos), [custos]);
   const resumo = useMemo(() => resumoNotas(linhas), [linhas]);
@@ -49,7 +49,7 @@ export default function NotasFiltroModal({
 
   return (
     <Modal
-      title="Notas do recorte — todos os itens"
+      title={titulo || 'Notas do recorte — todos os itens'}
       onClose={onClose}
       className="modal-lg"
       footer={<button className="btn" onClick={onClose}>Fechar</button>}

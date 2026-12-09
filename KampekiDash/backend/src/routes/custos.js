@@ -75,7 +75,7 @@ router.post('/classificar-lote-variado', async (req, res, next) => {
   try { res.json(await service.classificarItensLoteVariado(req.body || {})); } catch (e) { next(e); }
 });
 
-// Edição em massa: { uuids: [...], campo: 'TAG'|'FORNECEDOR', valor }
+// Edição em massa: { uuids: [...], campo: 'TAG'|'FORNECEDOR'|'CLASSIFICACAO'|'QTD'|'VALOR_UNIT'|'ITEM', valor }
 router.post('/bulk', async (req, res, next) => {
   try { res.json(await service.atualizarEmMassa(req.body || {})); } catch (e) { next(e); }
 });

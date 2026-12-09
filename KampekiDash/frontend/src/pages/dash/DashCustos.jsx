@@ -267,6 +267,27 @@ export default function DashCustos() {
     return p.de === p.ate ? keyToLabel(p.de) : `${keyToLabel(p.de)} – ${keyToLabel(p.ate)}`;
   }, [effDe, effAte]);
 
+  // Subcategoria a subcategoria com variação vs janela anterior — MESMA mecânica
+  // da tabela de itens (inclusive o alerta de crescimento do campo "Alerta
+  // crescimento (%)"). A base é a da categoria (antes do filtro de subcategoria),
+  // igual ao `porSubcategoria`, e a janela anterior repete o recorte de categoria
+  // e de fornecedor — comparar "um fornecedor agora" com "todos antes" mentiria.
+  const tabelaSubcategorias = useMemo(() => {
+    const drill = (r) => (!selCategoria || r.CATEGORIA === selCategoria);
+    const prev = previousWindow(effDe, effAte);
+    const anterior = groupSum(
+      filtrarPorFornecedor(filterByPeriod(custos, prev.de, prev.ate), fFornecedores).filter(drill),
+      (r) => r.SUB_CATEGORIA,
+      val,
+    );
+    const prevMap = Object.fromEntries(anterior.map((a) => [a.key, a.total]));
+    return porSubcategoria.map((s) => {
+      const ant = prevMap[s.key] || 0;
+      const variacao = ant > 0 ? ((s.total - ant) / ant) * 100 : (s.total > 0 ? null : 0);
+      return { ...s, anterior: ant, variacao };
+    });
+  }, [porSubcategoria, custos, effDe, effAte, selCategoria, fFornecedores]);
+
   // Item a item com % do total e variação vs janela anterior (respeita o mesmo
   // drill-down de categoria/subcategoria).
   const tabelaItens = useMemo(() => {
@@ -625,27 +646,45 @@ export default function DashCustos() {
 
         <div className="card">
           <h3 className="card-title">
-            Total por subcategoria
+            Total por subcategoria — variação vs. período anterior
             {selCategoria && <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}> — {selCategoria}</span>}
             <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}> (clique para filtrar)</span>
           </h3>
           <div className="table-wrap" style={{ maxHeight: 280, overflowY: 'auto' }}>
             <table>
-              <thead><tr><th>Subcategoria</th><th className="num">Total</th><th className="num">%</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Subcategoria</th>
+                  <th className="num">Total</th>
+                  <th className="num">%</th>
+                  <th className="num">Período anterior</th>
+                  <th className="num">Variação</th>
+                </tr>
+              </thead>
               <tbody>
-                {porSubcategoria.map((s) => (
-                  <tr
-                    key={s.key}
-                    className={selSubcategoria === s.key ? 'selected-row' : ''}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => toggleSubcategoria(s.key)}
-                  >
-                    <td>{s.key}</td>
-                    <td className="num">{brl(s.total)}</td>
-                    <td className="num">{pct(totalBaseCat > 0 ? (s.total / totalBaseCat) * 100 : 0)}</td>
-                  </tr>
-                ))}
-                {porSubcategoria.length === 0 && <tr><td colSpan={3} className="empty">Sem dados.</td></tr>}
+                {tabelaSubcategorias.map((s) => {
+                  const alerta = s.variacao !== null && s.variacao >= Number(threshold);
+                  const cls = selSubcategoria === s.key ? 'selected-row' : (alerta ? 'alert-row' : '');
+                  return (
+                    <tr
+                      key={s.key}
+                      className={cls}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => toggleSubcategoria(s.key)}
+                    >
+                      <td>{s.key}{alerta && <span title="Crescimento acima do limite"> ⚠️</span>}</td>
+                      <td className="num">{brl(s.total)}</td>
+                      <td className="num">{pct(totalBaseCat > 0 ? (s.total / totalBaseCat) * 100 : 0)}</td>
+                      <td className="num">{brl(s.anterior)}</td>
+                      <td className="num">
+                        {s.variacao === null
+                          ? <span className="up">novo</span>
+                          : <span className={s.variacao >= 0 ? 'up' : 'down'}>{s.variacao >= 0 ? '+' : ''}{pct(s.variacao)}</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {tabelaSubcategorias.length === 0 && <tr><td colSpan={5} className="empty">Sem dados.</td></tr>}
               </tbody>
             </table>
           </div>

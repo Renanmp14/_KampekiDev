@@ -175,7 +175,7 @@ async function limparItensOrfaos() {
 // registros selecionados).
 const CAMPOS_MASSA = {
   TAG: 'TAG', FORNECEDOR: 'FORNECEDOR', VALOR_UNIT: 'VALOR_UNIT', QTD: 'QTD',
-  CLASSIFICACAO: 'CLASSIFICACAO',
+  CLASSIFICACAO: 'CLASSIFICACAO', ITEM: 'ITEM',
 };
 
 // Os dois campos numéricos que compõem o VALOR_TOTAL. Cada um, ao mudar em massa,
@@ -273,12 +273,60 @@ async function atualizarClassificacaoEmMassa(uuids, subCategoria) {
 }
 
 /**
+ * Edição em massa do ITEM (v1.9.1).
+ *
+ * Caso de uso: a importação de nota cria/casa o item por DESCRIÇÃO, e um
+ * fornecedor que escreve o mesmo produto de outro jeito gera um item novo ("AZEITE
+ * EXTRA VIRGEM 500ML" vs "AZEITE E.V. 500ML"). Os custos ficam espalhados em dois
+ * itens e todo o Dash de Custos (top itens, variação, alerta de crescimento)
+ * passa a comparar metades. Aqui os lançamentos selecionados são apontados para
+ * um item que JÁ EXISTE no cadastro.
+ *
+ * Grava a descrição CANÔNICA do cadastro (não o texto que veio da tela) e leva
+ * também SUB_CATEGORIA/CATEGORIA do item destino — exatamente o que `montarLinha`
+ * faz ao criar ou editar um lançamento. Sem isso o custo ficaria com o item de um
+ * lado e a classificação de outro, e os dashboards somariam no grupo errado.
+ *
+ * A TAG de cada lançamento é preservada: ela é do lançamento, não do item (e a
+ * folha pode ter tags diferentes para o mesmo item). Se o item destino for de uma
+ * categoria de folha, lançamento sem tag continua sem tag e aparece como
+ * "(sem tag)" no Dash Folha — visível, não silencioso.
+ */
+async function atualizarItemEmMassa(uuids, item) {
+  const alvoNome = String(item || '').trim();
+  if (!alvoNome) throw new Error('Item é obrigatório');
+
+  const destino = (await getObjects('ITENS'))
+    .find((i) => norm(i.DESCRICAO_ITEM) === norm(alvoNome));
+  if (!destino) throw new Error(`Item não cadastrado: ${alvoNome}`);
+
+  await updateColumnForUuids(TAB, 'ITEM', uuids, destino.DESCRICAO_ITEM);
+  await updateColumnForUuids(TAB, 'SUB_CATEGORIA', uuids, destino.SUB_CATEGORIA || '');
+  await updateColumnForUuids(TAB, 'CATEGORIA', uuids, destino.CATEGORIA || '');
+
+  // O item errado (em regra um nome que a importação criou) fica sem nenhum
+  // lançamento depois da troca. Sendo item "a classificar", sai do cadastro —
+  // a mesma limpeza que a exclusão de custos já faz. Item já classificado é
+  // curadoria do usuário e NUNCA é tocado.
+  const itensRemovidos = await limparItensOrfaos();
+
+  return {
+    atualizados: uuids.length,
+    campo: 'ITEM',
+    ITEM: destino.DESCRICAO_ITEM,
+    SUB_CATEGORIA: destino.SUB_CATEGORIA || '',
+    CATEGORIA: destino.CATEGORIA || '',
+    itensRemovidos,
+  };
+}
+
+/**
  * Edição em massa: aplica o mesmo `valor` ao `campo` de todos os `uuids`.
  * Ex.: tagear de uma vez vários custos de folha.
  * Valida o valor conforme o campo (TAG cadastrada; FORNECEDOR existente;
  * QTD/VALOR_UNIT numéricos — estes dois também recalculam o VALOR_TOTAL de cada
  * linha, a partir do fator que não mudou; CLASSIFICACAO grava SUB_CATEGORIA +
- * CATEGORIA derivada).
+ * CATEGORIA derivada; ITEM exige item cadastrado e leva a classificação dele).
  */
 export async function atualizarEmMassa({ uuids, campo, valor }) {
   if (!Array.isArray(uuids) || uuids.length === 0) {
@@ -288,6 +336,7 @@ export async function atualizarEmMassa({ uuids, campo, valor }) {
   if (!field) throw new Error('Campo não permitido para edição em massa');
 
   if (field === 'CLASSIFICACAO') return atualizarClassificacaoEmMassa(uuids, valor);
+  if (field === 'ITEM') return atualizarItemEmMassa(uuids, valor);
   if (CAMPOS_NUMERICOS[field]) return atualizarNumericoEmMassa(field, uuids, valor);
 
   const valorFinal = String(valor ?? '').trim();

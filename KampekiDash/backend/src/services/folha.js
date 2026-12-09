@@ -37,6 +37,18 @@ function custoParaFolha(c) {
     // Lançamentos MANUAIS da aba FOLHA não têm fornecedor — ficam vazios e o
     // front os agrupa como "(sem fornecedor)".
     FORNECEDOR: c.FORNECEDOR || '',
+    // Campos da NOTA de origem, para o drill "ver notas" do Cruzamento
+    // Tag × Categoria (v1.9.1). A folha É custo: sem estes campos o drill só
+    // teria o valor agregado e não daria para conferir contra o documento.
+    // Lançamentos manuais da aba FOLHA não têm nota — o front os rotula.
+    DATA_NOTA: c.DATA_NOTA || '',
+    NUM_NOTA: c.NUM_NOTA || '',
+    CHAVE_NFE: c.CHAVE_NFE || '',
+    SUB_CATEGORIA: c.SUB_CATEGORIA || '',
+    ITEM: c.ITEM || '',
+    QTD: c.QTD,
+    VALOR_UNIT: c.VALOR_UNIT,
+    VALOR_TOTAL: c.VALOR_TOTAL,
     _origem: 'custo',
   };
 }
